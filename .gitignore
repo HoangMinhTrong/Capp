@@ -24,7 +24,14 @@ dist-ssr
 *.sw?
 
 # Python / local
+.venv/
 __pycache__/
 *.pyc
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
 scratch/
 .claude/

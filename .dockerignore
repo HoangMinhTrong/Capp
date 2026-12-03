@@ -3,5 +3,12 @@ dist
 scratch
 docs
 **/__pycache__
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite-*
+**/*.sqlite3
+**/*.sqlite3-*
 *.md
 .git
+.venv

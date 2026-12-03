@@ -13,65 +13,16 @@ import type {
   MakeupClassOption, MakeupBooking, ActivityDay, StudentMonitoringItem, Announcement,
   CenterClassItem, CourseCatalogItem, TeacherInvite
 } from './types.ts';
+import roster from '../shared/demo-roster.json';
 
 // === Staff (Nhân viên / Giáo viên / Trợ giảng / Quản trị viên) ===
-export const staffData: Staff[] = [
-  { staff_id: 'STF001', full_name: 'Nguyễn Văn An', email: 'an.nguyen@edu.vn', phone: '0901234561', role: 'admin', campus: 'CS1', avatar_initials: 'NA', is_active: true },
-  { staff_id: 'STF003', full_name: 'Lê Minh Cường', email: 'cuong.le@edu.vn', phone: '0901234563', role: 'teacher', campus: 'CS1', avatar_initials: 'LC', is_active: true },
-  { staff_id: 'STF004', full_name: 'Phạm Thị Dung', email: 'dung.pham@edu.vn', phone: '0901234564', role: 'teacher', campus: 'CS2', avatar_initials: 'PD', is_active: true },
-  { staff_id: 'STF005', full_name: 'Hoàng Văn Em', email: 'em.hoang@edu.vn', phone: '0901234565', role: 'teaching_assistant', campus: 'CS1', avatar_initials: 'HE', is_active: true },
-  { staff_id: 'STF006', full_name: 'Võ Thị Phương', email: 'phuong.vo@edu.vn', phone: '0901234566', role: 'teaching_assistant', campus: 'CS2', avatar_initials: 'VP', is_active: true },
-];
+export const staffData: Staff[] = roster.staff as Staff[];
 
 // === Students (Danh sách học viên toàn trung tâm: 36 học viên) ===
-export const studentData: Student[] = [
-  { student_id: 'SV_NN', student_code: 'HV2026-NN', full_name: 'Nguyễn Hồng Nhung', email: 'hongnhung.student@edutrack.vn', phone: '0912345678', status: 'active', campus: 'CS1', enrollment_date: '2026-11-01', avatar_initials: 'HN', date_of_birth: '2005-08-18' },
-  { student_id: 'SV001', student_code: 'HV2026-001', full_name: 'Nguyễn Thị Thảo Nguyên', email: 'thaonguyen.nt@email.com', phone: '0912345001', status: 'active', campus: 'CS1', enrollment_date: '2026-09-01', avatar_initials: 'TN', date_of_birth: '2005-03-15' },
-  { student_id: 'SV002', student_code: 'HV2026002', full_name: 'Trần Thu Hà', email: 'ha.tt@email.com', phone: '0912345002', status: 'active', campus: 'CS1', enrollment_date: '2026-09-01', avatar_initials: 'TH', date_of_birth: '2004-07-22' },
-  { student_id: 'SV003', student_code: 'HV2026003', full_name: 'Lê Quang Huy', email: 'huy.lq@email.com', phone: '0912345003', status: 'active', campus: 'CS1', enrollment_date: '2026-09-01', avatar_initials: 'LH', date_of_birth: '2005-01-10' },
-  { student_id: 'SV004', student_code: 'HV2026004', full_name: 'Phạm Ngọc Linh', email: 'linh.pn@email.com', phone: '0912345004', status: 'active', campus: 'CS1', enrollment_date: '2026-09-15', avatar_initials: 'PL', date_of_birth: '2004-11-05' },
-  { student_id: 'SV005', student_code: 'HV2026005', full_name: 'Hoàng Đức Mạnh', email: 'manh.hd@email.com', phone: '0912345005', status: 'active', campus: 'CS1', enrollment_date: '2026-09-15', avatar_initials: 'HM', date_of_birth: '2005-05-28' },
-  { student_id: 'SV006', student_code: 'HV2026006', full_name: 'Võ Thanh Nhân', email: 'nhan.vt@email.com', phone: '0912345006', status: 'active', campus: 'CS2', enrollment_date: '2026-09-01', avatar_initials: 'VN', date_of_birth: '2004-09-18' },
-  { student_id: 'SV007', student_code: 'HV2026007', full_name: 'Đặng Thị Oanh', email: 'oanh.dt@email.com', phone: '0912345007', status: 'active', campus: 'CS2', enrollment_date: '2026-09-01', avatar_initials: 'DO', date_of_birth: '2005-02-14' },
-  { student_id: 'SV008', student_code: 'HV2026008', full_name: 'Bùi Văn Phúc', email: 'phuc.bv@email.com', phone: '0912345008', status: 'active', campus: 'CS2', enrollment_date: '2026-09-15', avatar_initials: 'BP', date_of_birth: '2004-12-03' },
-  { student_id: 'SV009', student_code: 'HV2026009', full_name: 'Mai Thị Quỳnh', email: 'quynh.mt@email.com', phone: '0912345009', status: 'active', campus: 'CS1', enrollment_date: '2026-10-01', avatar_initials: 'MQ', date_of_birth: '2005-06-20' },
-  { student_id: 'SV010', student_code: 'HV2026010', full_name: 'Đinh Công Sơn', email: 'son.dc@email.com', phone: '0912345010', status: 'active', campus: 'CS2', enrollment_date: '2026-10-01', avatar_initials: 'DS', date_of_birth: '2004-08-11' },
-  { student_id: 'SV011', student_code: 'HV2026011', full_name: 'Lý Thị Trang', email: 'trang.lt@email.com', phone: '0912345011', status: 'active', campus: 'CS1', enrollment_date: '2026-09-01', avatar_initials: 'LT', date_of_birth: '2005-04-07' },
-  { student_id: 'SV012', student_code: 'HV2026012', full_name: 'Cao Hữu Uyên', email: 'uyen.ch@email.com', phone: '0912345012', status: 'inactive', campus: 'CS2', enrollment_date: '2026-09-01', avatar_initials: 'CU', date_of_birth: '2004-10-25' },
-  { student_id: 'SV013', student_code: 'HV2026013', full_name: 'Trương Gia Bảo', email: 'bao.tg@email.com', phone: '0912345013', status: 'active', campus: 'CS1', enrollment_date: '2026-10-15', avatar_initials: 'GB', date_of_birth: '2005-09-12' },
-  { student_id: 'SV014', student_code: 'HV2026014', full_name: 'Vũ Minh Châu', email: 'chau.vm@email.com', phone: '0912345014', status: 'active', campus: 'CS1', enrollment_date: '2026-10-15', avatar_initials: 'MC', date_of_birth: '2004-04-20' },
-  { student_id: 'SV015', student_code: 'HV2026015', full_name: 'Dương Quốc Đạt', email: 'dat.dq@email.com', phone: '0912345015', status: 'active', campus: 'CS1', enrollment_date: '2026-11-01', avatar_initials: 'QD', date_of_birth: '2005-11-30' },
-  { student_id: 'SV016', student_code: 'HV2026016', full_name: 'Phan Thảo My', email: 'my.pt@email.com', phone: '0912345016', status: 'active', campus: 'CS1', enrollment_date: '2026-11-01', avatar_initials: 'TM', date_of_birth: '2005-01-25' },
-  { student_id: 'SV017', student_code: 'HV2026017', full_name: 'Ngô Hải Nam', email: 'nam.nh@email.com', phone: '0912345017', status: 'active', campus: 'CS1', enrollment_date: '2026-11-05', avatar_initials: 'HN', date_of_birth: '2004-06-14' },
-  { student_id: 'SV018', student_code: 'HV2026018', full_name: 'Hà Phương Linh', email: 'linh.hp@email.com', phone: '0912345018', status: 'active', campus: 'CS2', enrollment_date: '2026-10-01', avatar_initials: 'PL', date_of_birth: '2005-07-08' },
-  { student_id: 'SV019', student_code: 'HV2026019', full_name: 'Lâm Tấn Phát', email: 'phat.lt@email.com', phone: '0912345019', status: 'active', campus: 'CS2', enrollment_date: '2026-10-01', avatar_initials: 'TP', date_of_birth: '2004-12-19' },
-  { student_id: 'SV020', student_code: 'HV2026020', full_name: 'Trịnh Hồng Ánh', email: 'anh.th@email.com', phone: '0912345020', status: 'active', campus: 'CS2', enrollment_date: '2026-10-10', avatar_initials: 'HA', date_of_birth: '2005-03-03' },
-  { student_id: 'SV021', student_code: 'HV2026021', full_name: 'Đỗ Hoàng Quân', email: 'quan.dh@email.com', phone: '0912345021', status: 'active', campus: 'CS2', enrollment_date: '2026-10-10', avatar_initials: 'HQ', date_of_birth: '2004-05-17' },
-  { student_id: 'SV022', student_code: 'HV2026022', full_name: 'Tạ Khánh Huyền', email: 'huyen.tk@email.com', phone: '0912345022', status: 'active', campus: 'CS1', enrollment_date: '2026-10-15', avatar_initials: 'KH', date_of_birth: '2005-08-29' },
-  { student_id: 'SV023', student_code: 'HV2026023', full_name: 'Lương Đức Trọng', email: 'trong.ld@email.com', phone: '0912345023', status: 'active', campus: 'CS1', enrollment_date: '2026-10-15', avatar_initials: 'DT', date_of_birth: '2004-11-11' },
-  { student_id: 'SV024', student_code: 'HV2026024', full_name: 'Đoàn Cẩm Tú', email: 'tu.dc@email.com', phone: '0912345024', status: 'active', campus: 'CS1', enrollment_date: '2026-11-01', avatar_initials: 'CT', date_of_birth: '2005-10-05' },
-  { student_id: 'SV025', student_code: 'HV2026025', full_name: 'Hoàng Kim Ngân', email: 'ngan.hk@email.com', phone: '0912345025', status: 'active', campus: 'CS2', enrollment_date: '2026-11-01', avatar_initials: 'KN', date_of_birth: '2005-02-18' },
-  { student_id: 'SV026', student_code: 'HV2026026', full_name: 'Thái Bá Thịnh', email: 'thinh.tb@email.com', phone: '0912345026', status: 'active', campus: 'CS2', enrollment_date: '2026-11-05', avatar_initials: 'BT', date_of_birth: '2004-09-30' },
-  { student_id: 'SV027', student_code: 'HV2026027', full_name: 'Diệp Thùy Chi', email: 'chi.dt@email.com', phone: '0912345027', status: 'active', campus: 'CS2', enrollment_date: '2026-11-05', avatar_initials: 'TC', date_of_birth: '2005-12-02' },
-  { student_id: 'SV028', student_code: 'HV2026028', full_name: 'Kiều Anh Tuấn', email: 'tuan.ka@email.com', phone: '0912345028', status: 'active', campus: 'CS1', enrollment_date: '2026-10-20', avatar_initials: 'AT', date_of_birth: '2004-01-14' },
-  { student_id: 'SV029', student_code: 'HV2026029', full_name: 'Hồ Ngọc Mai', email: 'mai.hn@email.com', phone: '0912345029', status: 'active', campus: 'CS1', enrollment_date: '2026-10-20', avatar_initials: 'NM', date_of_birth: '2005-04-16' },
-  { student_id: 'SV030', student_code: 'HV2026030', full_name: 'Lưu Gia Hưng', email: 'hung.lg@email.com', phone: '0912345030', status: 'active', campus: 'CS1', enrollment_date: '2026-11-10', avatar_initials: 'GH', date_of_birth: '2004-07-09' },
-  { student_id: 'SV031', student_code: 'HV2026031', full_name: 'Ninh Bảo Ngọc', email: 'ngoc.nb@email.com', phone: '0912345031', status: 'active', campus: 'CS2', enrollment_date: '2026-11-10', avatar_initials: 'BN', date_of_birth: '2005-08-22' },
-  { student_id: 'SV032', student_code: 'HV2026032', full_name: 'Chu Đình Trọng', email: 'trong.cd@email.com', phone: '0912345032', status: 'active', campus: 'CS2', enrollment_date: '2026-11-15', avatar_initials: 'DT', date_of_birth: '2004-03-27' },
-  { student_id: 'SV033', student_code: 'HV2026033', full_name: 'Đào Minh Triết', email: 'triet.dm@email.com', phone: '0912345033', status: 'active', campus: 'CS1', enrollment_date: '2026-11-15', avatar_initials: 'MT', date_of_birth: '2005-05-19' },
-  { student_id: 'SV034', student_code: 'HV2026034', full_name: 'Quách Tú Uyên', email: 'uyen.qt@email.com', phone: '0912345034', status: 'active', campus: 'CS1', enrollment_date: '2026-11-20', avatar_initials: 'TU', date_of_birth: '2004-10-08' },
-  { student_id: 'SV035', student_code: 'HV2026035', full_name: 'Tống Vĩnh Khang', email: 'khang.tv@email.com', phone: '0912345035', status: 'active', campus: 'CS2', enrollment_date: '2026-11-20', avatar_initials: 'VK', date_of_birth: '2005-09-01' },
-];
+export const studentData: Student[] = roster.students as Student[];
 
 // === Classes / Courses ===
-export const classData: Class[] = [
-  { class_id: 'CLS_NN01', class_code: 'IELTS-FND-NN', class_name: 'IELTS Foundation 5.5 — Giáo trình mẫu', course_name: 'IELTS Foundation', schedule: 'T5 - 19:12-22:12', campus: 'CS1', status: 'in_progress', start_date: '2026-11-01', end_date: '2027-02-28', total_sessions: 24, completed_sessions: 4, max_students: 20, current_students: 8, author_name: 'GV. Lê Minh Cường', lesson_count: 24 },
-  { class_id: 'CLS001', class_code: 'ENG-A1-01', class_name: 'Tiếng Anh A1 - Lớp 01', course_name: 'Tiếng Anh A1', schedule: 'T2/T4/T6 - 18:00-20:00', campus: 'CS1', status: 'in_progress', start_date: '2026-09-02', end_date: '2026-12-27', total_sessions: 48, completed_sessions: 32, max_students: 25, current_students: 8, author_name: 'GV. Lê Minh Cường', lesson_count: 24 },
-  { class_id: 'CLS002', class_code: 'ENG-A2-01', class_name: 'Tiếng Anh A2 - Lớp 01', course_name: 'Tiếng Anh A2', schedule: 'T3/T5/T7 - 09:00-11:00', campus: 'CS1', status: 'in_progress', start_date: '2026-09-03', end_date: '2026-12-28', total_sessions: 48, completed_sessions: 30, max_students: 20, current_students: 8, author_name: 'GV. Lê Minh Cường', lesson_count: 24 },
-  { class_id: 'CLS003', class_code: 'IELTS-5.5-01', class_name: 'IELTS 5.5 - Lớp 01', course_name: 'IELTS 5.5', schedule: 'T2/T4/T6 - 14:00-16:00', campus: 'CS2', status: 'in_progress', start_date: '2026-09-02', end_date: '2026-12-27', total_sessions: 48, completed_sessions: 28, max_students: 18, current_students: 8, author_name: 'GV. Phạm Thị Dung', lesson_count: 32 },
-  { class_id: 'CLS004', class_code: 'TOEIC-600-01', class_name: 'TOEIC 600 - Lớp 01', course_name: 'TOEIC 600', schedule: 'T3/T5 - 18:00-20:30', campus: 'CS1', status: 'in_progress', start_date: '2026-10-01', end_date: '2026-01-30', total_sessions: 36, completed_sessions: 18, max_students: 22, current_students: 7, author_name: 'GV. Lê Minh Cường', lesson_count: 18 },
-  { class_id: 'CLS005', class_code: 'ENG-B1-01', class_name: 'Tiếng Anh B1 - Lớp 01', course_name: 'Tiếng Anh B1', schedule: 'T7/CN - 08:00-11:00', campus: 'CS2', status: 'in_progress', start_date: '2026-11-01', end_date: '2027-02-28', total_sessions: 36, completed_sessions: 6, max_students: 20, current_students: 7, author_name: 'GV. Phạm Thị Dung', lesson_count: 20 },
-];
+export const classData: Class[] = roster.courses as Class[];
 
 // === Course Lessons Data (Bài giảng trong khóa học) ===
 export const courseLessonsData: CourseLesson[] = [
@@ -255,117 +206,10 @@ export const courseExamSampleData: CourseExamSample[] = [
 ];
 
 // === Enrollments (Ghi danh: 7 - 8 học viên / lớp, phủ khắp 10 lớp học) ===
-export const enrollmentData: Enrollment[] = [
-  // CLS_NN01 - IELTS Foundation 5.5 (Giáo trình mẫu) (8 HV)
-  { enrollment_id: 'ENR_NN01', student_id: 'SV_NN', class_id: 'CLS_NN01', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR_NN02', student_id: 'SV001', class_id: 'CLS_NN01', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR_NN03', student_id: 'SV002', class_id: 'CLS_NN01', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR_NN04', student_id: 'SV005', class_id: 'CLS_NN01', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR_NN05', student_id: 'SV013', class_id: 'CLS_NN01', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR_NN06', student_id: 'SV014', class_id: 'CLS_NN01', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR_NN07', student_id: 'SV015', class_id: 'CLS_NN01', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR_NN08', student_id: 'SV016', class_id: 'CLS_NN01', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-
-  // CLS001 - Tiếng Anh A1 - Lớp 01 (8 HV)
-  { enrollment_id: 'ENR001', student_id: 'SV001', class_id: 'CLS001', start_date: '2026-09-02', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR002', student_id: 'SV002', class_id: 'CLS001', start_date: '2026-09-02', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR003', student_id: 'SV003', class_id: 'CLS001', start_date: '2026-09-02', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR004', student_id: 'SV004', class_id: 'CLS001', start_date: '2026-09-15', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR005', student_id: 'SV005', class_id: 'CLS001', start_date: '2026-09-15', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR006', student_id: 'SV011', class_id: 'CLS001', start_date: '2026-09-02', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR007', student_id: 'SV017', class_id: 'CLS001', start_date: '2026-09-02', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR008', student_id: 'SV018', class_id: 'CLS001', start_date: '2026-09-02', end_date: '2026-12-27', status: 'active' },
-
-  // CLS002 - Tiếng Anh A2 - Lớp 01 (8 HV)
-  { enrollment_id: 'ENR009', student_id: 'SV001', class_id: 'CLS002', start_date: '2026-09-03', end_date: '2026-12-28', status: 'active' },
-  { enrollment_id: 'ENR010', student_id: 'SV002', class_id: 'CLS002', start_date: '2026-09-03', end_date: '2026-12-28', status: 'active' },
-  { enrollment_id: 'ENR011', student_id: 'SV009', class_id: 'CLS002', start_date: '2026-10-01', end_date: '2026-12-28', status: 'active' },
-  { enrollment_id: 'ENR012', student_id: 'SV011', class_id: 'CLS002', start_date: '2026-09-03', end_date: '2026-12-28', status: 'active' },
-  { enrollment_id: 'ENR013', student_id: 'SV019', class_id: 'CLS002', start_date: '2026-09-03', end_date: '2026-12-28', status: 'active' },
-  { enrollment_id: 'ENR014', student_id: 'SV020', class_id: 'CLS002', start_date: '2026-09-03', end_date: '2026-12-28', status: 'active' },
-  { enrollment_id: 'ENR015', student_id: 'SV021', class_id: 'CLS002', start_date: '2026-09-03', end_date: '2026-12-28', status: 'active' },
-  { enrollment_id: 'ENR016', student_id: 'SV022', class_id: 'CLS002', start_date: '2026-09-03', end_date: '2026-12-28', status: 'active' },
-
-  // CLS003 - IELTS 5.5 - Lớp 01 (8 HV)
-  { enrollment_id: 'ENR017', student_id: 'SV006', class_id: 'CLS003', start_date: '2026-09-02', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR018', student_id: 'SV007', class_id: 'CLS003', start_date: '2026-09-02', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR019', student_id: 'SV008', class_id: 'CLS003', start_date: '2026-09-15', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR020', student_id: 'SV010', class_id: 'CLS003', start_date: '2026-10-01', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR021', student_id: 'SV023', class_id: 'CLS003', start_date: '2026-09-02', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR022', student_id: 'SV024', class_id: 'CLS003', start_date: '2026-09-02', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR023', student_id: 'SV025', class_id: 'CLS003', start_date: '2026-09-02', end_date: '2026-12-27', status: 'active' },
-  { enrollment_id: 'ENR024', student_id: 'SV026', class_id: 'CLS003', start_date: '2026-09-02', end_date: '2026-12-27', status: 'active' },
-
-  // CLS004 - TOEIC 600 - Lớp 01 (7 HV)
-  { enrollment_id: 'ENR025', student_id: 'SV003', class_id: 'CLS004', start_date: '2026-10-01', end_date: '2026-01-30', status: 'active' },
-  { enrollment_id: 'ENR026', student_id: 'SV005', class_id: 'CLS004', start_date: '2026-10-01', end_date: '2026-01-30', status: 'active' },
-  { enrollment_id: 'ENR027', student_id: 'SV009', class_id: 'CLS004', start_date: '2026-10-01', end_date: '2026-01-30', status: 'active' },
-  { enrollment_id: 'ENR028', student_id: 'SV027', class_id: 'CLS004', start_date: '2026-10-01', end_date: '2026-01-30', status: 'active' },
-  { enrollment_id: 'ENR029', student_id: 'SV028', class_id: 'CLS004', start_date: '2026-10-01', end_date: '2026-01-30', status: 'active' },
-  { enrollment_id: 'ENR030', student_id: 'SV029', class_id: 'CLS004', start_date: '2026-10-01', end_date: '2026-01-30', status: 'active' },
-  { enrollment_id: 'ENR031', student_id: 'SV030', class_id: 'CLS004', start_date: '2026-10-01', end_date: '2026-01-30', status: 'active' },
-
-  // CLS005 - Tiếng Anh B1 - Lớp 01 (7 HV)
-  { enrollment_id: 'ENR032', student_id: 'SV007', class_id: 'CLS005', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR033', student_id: 'SV008', class_id: 'CLS005', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR034', student_id: 'SV010', class_id: 'CLS005', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR035', student_id: 'SV031', class_id: 'CLS005', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR036', student_id: 'SV032', class_id: 'CLS005', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR037', student_id: 'SV033', class_id: 'CLS005', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-  { enrollment_id: 'ENR038', student_id: 'SV034', class_id: 'CLS005', start_date: '2026-11-01', end_date: '2027-02-28', status: 'active' },
-
-  // CLS_IELTS_FND - Lớp tối T2/T4/T6 (8 HV)
-  { enrollment_id: 'ENR039', student_id: 'SV_NN', class_id: 'CLS_IELTS_FND', start_date: '2026-11-19', end_date: '2027-01-13', status: 'active' },
-  { enrollment_id: 'ENR040', student_id: 'SV002', class_id: 'CLS_IELTS_FND', start_date: '2026-11-19', end_date: '2027-01-13', status: 'active' },
-  { enrollment_id: 'ENR041', student_id: 'SV004', class_id: 'CLS_IELTS_FND', start_date: '2026-11-19', end_date: '2027-01-13', status: 'active' },
-  { enrollment_id: 'ENR042', student_id: 'SV012', class_id: 'CLS_IELTS_FND', start_date: '2026-11-19', end_date: '2027-01-13', status: 'active' },
-  { enrollment_id: 'ENR043', student_id: 'SV015', class_id: 'CLS_IELTS_FND', start_date: '2026-11-19', end_date: '2027-01-13', status: 'active' },
-  { enrollment_id: 'ENR044', student_id: 'SV018', class_id: 'CLS_IELTS_FND', start_date: '2026-11-19', end_date: '2027-01-13', status: 'active' },
-  { enrollment_id: 'ENR045', student_id: 'SV024', class_id: 'CLS_IELTS_FND', start_date: '2026-11-19', end_date: '2027-01-13', status: 'active' },
-  { enrollment_id: 'ENR046', student_id: 'SV035', class_id: 'CLS_IELTS_FND', start_date: '2026-11-19', end_date: '2027-01-13', status: 'active' },
-
-  // CLS_COMM_01 - Lớp Giao tiếp Phản xạ (7 HV)
-  { enrollment_id: 'ENR047', student_id: 'SV001', class_id: 'CLS_COMM_01', start_date: '2026-11-15', end_date: '2027-01-15', status: 'active' },
-  { enrollment_id: 'ENR048', student_id: 'SV003', class_id: 'CLS_COMM_01', start_date: '2026-11-15', end_date: '2027-01-15', status: 'active' },
-  { enrollment_id: 'ENR049', student_id: 'SV006', class_id: 'CLS_COMM_01', start_date: '2026-11-15', end_date: '2027-01-15', status: 'active' },
-  { enrollment_id: 'ENR050', student_id: 'SV013', class_id: 'CLS_COMM_01', start_date: '2026-11-15', end_date: '2027-01-15', status: 'active' },
-  { enrollment_id: 'ENR051', student_id: 'SV016', class_id: 'CLS_COMM_01', start_date: '2026-11-15', end_date: '2027-01-15', status: 'active' },
-  { enrollment_id: 'ENR052', student_id: 'SV021', class_id: 'CLS_COMM_01', start_date: '2026-11-15', end_date: '2027-01-15', status: 'active' },
-  { enrollment_id: 'ENR053', student_id: 'SV028', class_id: 'CLS_COMM_01', start_date: '2026-11-15', end_date: '2027-01-15', status: 'active' },
-
-  // CLS_SELF_01 - Lớp Tự học TOEIC 650+ (8 HV)
-  { enrollment_id: 'ENR054', student_id: 'SV005', class_id: 'CLS_SELF_01', start_date: '2026-11-10', end_date: '2027-02-10', status: 'active' },
-  { enrollment_id: 'ENR055', student_id: 'SV009', class_id: 'CLS_SELF_01', start_date: '2026-11-10', end_date: '2027-02-10', status: 'active' },
-  { enrollment_id: 'ENR056', student_id: 'SV011', class_id: 'CLS_SELF_01', start_date: '2026-11-10', end_date: '2027-02-10', status: 'active' },
-  { enrollment_id: 'ENR057', student_id: 'SV014', class_id: 'CLS_SELF_01', start_date: '2026-11-10', end_date: '2027-02-10', status: 'active' },
-  { enrollment_id: 'ENR058', student_id: 'SV017', class_id: 'CLS_SELF_01', start_date: '2026-11-10', end_date: '2027-02-10', status: 'active' },
-  { enrollment_id: 'ENR059', student_id: 'SV022', class_id: 'CLS_SELF_01', start_date: '2026-11-10', end_date: '2027-02-10', status: 'active' },
-  { enrollment_id: 'ENR060', student_id: 'SV029', class_id: 'CLS_SELF_01', start_date: '2026-11-10', end_date: '2027-02-10', status: 'active' },
-  { enrollment_id: 'ENR061', student_id: 'SV033', class_id: 'CLS_SELF_01', start_date: '2026-11-10', end_date: '2027-02-10', status: 'active' },
-
-  // CLS_TRIAL_01 - Lớp Học Thử IELTS (7 HV)
-  { enrollment_id: 'ENR062', student_id: 'SV007', class_id: 'CLS_TRIAL_01', start_date: '2026-11-21', end_date: '2026-12-15', status: 'active' },
-  { enrollment_id: 'ENR063', student_id: 'SV010', class_id: 'CLS_TRIAL_01', start_date: '2026-11-21', end_date: '2026-12-15', status: 'active' },
-  { enrollment_id: 'ENR064', student_id: 'SV019', class_id: 'CLS_TRIAL_01', start_date: '2026-11-21', end_date: '2026-12-15', status: 'active' },
-  { enrollment_id: 'ENR065', student_id: 'SV020', class_id: 'CLS_TRIAL_01', start_date: '2026-11-21', end_date: '2026-12-15', status: 'active' },
-  { enrollment_id: 'ENR066', student_id: 'SV025', class_id: 'CLS_TRIAL_01', start_date: '2026-11-21', end_date: '2026-12-15', status: 'active' },
-  { enrollment_id: 'ENR067', student_id: 'SV031', class_id: 'CLS_TRIAL_01', start_date: '2026-11-21', end_date: '2026-12-15', status: 'active' },
-  { enrollment_id: 'ENR068', student_id: 'SV034', class_id: 'CLS_TRIAL_01', start_date: '2026-11-21', end_date: '2026-12-15', status: 'active' },
-];
+export const enrollmentData: Enrollment[] = roster.enrollments as Enrollment[];
 
 // === Class Assignments (Phân công Giáo viên & Trợ giảng) ===
-export const classAssignmentData: ClassAssignment[] = [
-  { assignment_id: 'CA_NN01', class_id: 'CLS_NN01', teacher_id: 'STF003', teaching_assistant_id: 'STF005', start_date: '2026-11-01', end_date: '2027-02-28' },
-  { assignment_id: 'CA001', class_id: 'CLS001', teacher_id: 'STF003', teaching_assistant_id: 'STF005', start_date: '2026-09-02', end_date: '2026-12-27' },
-  { assignment_id: 'CA002', class_id: 'CLS002', teacher_id: 'STF003', teaching_assistant_id: 'STF006', start_date: '2026-09-03', end_date: '2026-12-28' },
-  { assignment_id: 'CA003', class_id: 'CLS003', teacher_id: 'STF004', teaching_assistant_id: 'STF006', start_date: '2026-09-02', end_date: '2026-12-27' },
-  { assignment_id: 'CA004', class_id: 'CLS004', teacher_id: 'STF003', teaching_assistant_id: 'STF005', start_date: '2026-10-01', end_date: '2026-01-30' },
-  { assignment_id: 'CA005', class_id: 'CLS005', teacher_id: 'STF004', teaching_assistant_id: 'STF006', start_date: '2026-11-01', end_date: '2027-02-28' },
-  { assignment_id: 'CA_FND01', class_id: 'CLS_IELTS_FND', teacher_id: 'STF003', teaching_assistant_id: 'STF005', start_date: '2026-11-19', end_date: '2027-01-13' },
-  { assignment_id: 'CA_COM01', class_id: 'CLS_COMM_01', teacher_id: 'STF003', teaching_assistant_id: 'STF005', start_date: '2026-11-15', end_date: '2027-01-15' },
-  { assignment_id: 'CA_SLF01', class_id: 'CLS_SELF_01', teacher_id: 'STF003', teaching_assistant_id: 'STF005', start_date: '2026-11-10', end_date: '2027-02-10' },
-  { assignment_id: 'CA_TRL01', class_id: 'CLS_TRIAL_01', teacher_id: 'STF004', teaching_assistant_id: 'STF006', start_date: '2026-11-21', end_date: '2026-12-15' },
-];
+export const classAssignmentData: ClassAssignment[] = roster.classAssignments as ClassAssignment[];
 
 // === Helper Maps for Schedules ===
 const dayMap: Record<string, number> = {
@@ -378,74 +222,30 @@ const dayMap: Record<string, number> = {
   T7: 6,
 };
 
-function generateSessions(
-  classId: string,
-  totalSessions: number,
-  completedSessions: number,
-  startDate: string,
-  teacherId = 'STF003',
-  teacherName = 'Lê Minh Cường',
-  startTime = '18:00',
-  endTime = '20:00',
-  room = 'Phòng 101 - CS1'
-): Session[] {
-  const sessions: Session[] = [];
-  const start = new Date(startDate);
-  for (let i = 1; i <= totalSessions; i++) {
-    const date = new Date(start);
-    date.setDate(start.getDate() + (i - 1) * 2);
-    sessions.push({
-      session_id: `${classId}-S${String(i).padStart(2, '0')}`,
-      class_id: classId,
-      session_number: i,
-      date: date.toISOString().split('T')[0],
-      start_time: startTime,
-      end_time: endTime,
-      topic: `Buổi ${i}`,
-      is_completed: i <= completedSessions,
-      teacher_id: teacherId,
-      teacher_name: teacherName,
-      room,
-    });
-  }
-  return sessions;
-}
-
 export const sessionData: Session[] = [
-  // Lớp IELTS Foundation 5.5 — Giáo trình mẫu (Lê Minh Cường)
-  { session_id: 'SES_NN01', class_id: 'CLS_NN01', session_number: 1, date: '2026-11-19', start_time: '19:12', end_time: '22:12', topic: 'Buổi 1: Giới thiệu & Định hướng IELTS', is_completed: true, teacher_id: 'STF003', teacher_name: 'Lê Minh Cường', room: 'Phòng 204 - CS1' },
-  { session_id: 'SES_NN02', class_id: 'CLS_NN01', session_number: 2, date: '2026-11-21', start_time: '19:12', end_time: '22:12', topic: 'Buổi 2: Listening & Speaking Fundamentals', is_completed: true, teacher_id: 'STF003', teacher_name: 'Lê Minh Cường', room: 'Phòng 204 - CS1' },
-  { session_id: 'SES_NN03', class_id: 'CLS_NN01', session_number: 3, date: '2026-11-23', start_time: '19:12', end_time: '22:12', topic: 'Buổi 3: Reading Passage 1 Strategies', is_completed: true, teacher_id: 'STF003', teacher_name: 'Lê Minh Cường', room: 'Phòng 204 - CS1' },
-  { session_id: 'SES_NN04', class_id: 'CLS_NN01', session_number: 4, date: '2026-11-25', start_time: '19:12', end_time: '22:12', topic: 'Buổi 4: Writing Task 1 Overview & Trends', is_completed: true, teacher_id: 'STF003', teacher_name: 'Lê Minh Cường', room: 'Phòng 204 - CS1' },
-  { session_id: 'SES_NN05', class_id: 'CLS_NN01', session_number: 5, date: '2026-11-28', start_time: '19:12', end_time: '22:12', topic: 'Buổi 5: Speaking Part 1 Practice', is_completed: false, teacher_id: 'STF003', teacher_name: 'Lê Minh Cường', room: 'Phòng 204 - CS1' },
-  { session_id: 'SES_NN06', class_id: 'CLS_NN01', session_number: 6, date: '2026-12-02', start_time: '19:12', end_time: '22:12', topic: 'Buổi 6: Listening Section 2 Practice', is_completed: false, teacher_id: 'STF003', teacher_name: 'Lê Minh Cường', room: 'Phòng 204 - CS1' },
-
-  // Lớp Tiếng Anh A1 - Lớp 01 (Lê Minh Cường)
-  ...generateSessions('CLS001', 48, 32, '2026-09-02', 'STF003', 'Lê Minh Cường', '18:00', '20:00', 'Phòng 101 - CS1'),
-
-  // Lớp Tiếng Anh A2 - Lớp 01 (Lê Minh Cường)
-  ...generateSessions('CLS002', 48, 30, '2026-09-03', 'STF003', 'Lê Minh Cường', '09:00', '11:00', 'Phòng 102 - CS1'),
-
-  // Lớp IELTS 5.5 - Lớp 01 (Phạm Thị Dung)
-  ...generateSessions('CLS003', 48, 28, '2026-09-02', 'STF004', 'Phạm Thị Dung', '14:00', '16:00', 'Phòng 201 - CS2'),
-
-  // Lớp TOEIC 600 - Lớp 01 (Lê Minh Cường)
-  ...generateSessions('CLS004', 36, 18, '2026-10-01', 'STF003', 'Lê Minh Cường', '18:00', '20:30', 'Phòng 103 - CS1'),
-
-  // Lớp Tiếng Anh B1 - Lớp 01 (Phạm Thị Dung)
-  ...generateSessions('CLS005', 36, 6, '2026-11-01', 'STF004', 'Phạm Thị Dung', '08:00', '11:00', 'Phòng 202 - CS2'),
-
-  // Lớp IELTS Foundation tối T2/T4/T6
-  ...generateSessions('CLS_IELTS_FND', 24, 4, '2026-11-19', 'STF003', 'Lê Minh Cường', '19:12', '22:12', 'Phòng 204 - CS1'),
-
-  // Lớp Communication
-  ...generateSessions('CLS_COMM_01', 16, 4, '2026-11-15', 'STF003', 'Lê Minh Cường', '18:30', '20:30', 'Phòng 105 - CS1'),
-
-  // Lớp Self-study
-  ...generateSessions('CLS_SELF_01', 16, 4, '2026-11-10', 'STF003', 'Lê Minh Cường', '19:00', '21:00', 'Phòng Lab 01 - CS1'),
-
-  // Lớp Trial
-  ...generateSessions('CLS_TRIAL_01', 6, 2, '2026-11-21', 'STF004', 'Phạm Thị Dung', '09:00', '11:00', 'Phòng 205 - CS1'),
+  ...roster.standaloneSessions,
+  ...roster.sessionSeries.flatMap(series => {
+    const teacherName = staffData.find(staff => staff.staff_id === series.teacher_id)?.full_name;
+    const start = new Date(series.start_date);
+    return Array.from({ length: series.total_sessions }, (_, index) => {
+      const sessionNumber = index + 1;
+      const date = new Date(start);
+      date.setUTCDate(start.getUTCDate() + index * 2);
+      return {
+        session_id: `${series.class_id}-S${String(sessionNumber).padStart(2, '0')}`,
+        class_id: series.class_id,
+        session_number: sessionNumber,
+        date: date.toISOString().slice(0, 10),
+        start_time: series.start_time,
+        end_time: series.end_time,
+        topic: `Buổi ${sessionNumber}`,
+        is_completed: sessionNumber <= series.completed_sessions,
+        teacher_id: series.teacher_id,
+        teacher_name: teacherName,
+        room: series.room,
+      };
+    });
+  }),
 ];
 
 export function generateSessionsForClass(classItem: CenterClassItem): Session[] {
@@ -533,114 +333,15 @@ export const courseCatalogData: CourseCatalogItem[] = [
 ];
 
 // === Center Classes Data ===
-export const centerClassData: CenterClassItem[] = [
-  {
-    class_id: 'CLS_IELTS_FND',
-    class_code: 'Y739FJ',
-    class_name: 'IELTS Foundation 5.5 — Lớp Tối T2/T4/T6',
-    course_name: 'IELTS Foundation (Band 4.5 - 5.5)',
-    schedule: 'T2,T4,T6 - 19:12-22:12',
-    campus: 'CS1',
-    status: 'in_progress',
-    start_date: '2026-11-19',
-    end_date: '2027-01-13',
-    total_sessions: 24,
-    completed_sessions: 4,
-    max_students: 20,
-    current_students: 8,
-    class_type: 'regular',
-    avg_score: '8.6',
-    teacher_id: 'STF003',
-    teacher_name: 'Lê Minh Cường',
-    days_of_week: 'T2,T4,T6',
-    rules_content: "Đi học đầy đủ (≥85% buổi), không nghỉ quá 3 buổi liên tục.\nNghỉ học phải báo trước ≥1 ngày.\nHoàn thành 100% bài tập được giao đúng hạn.\nHạn chế dùng điện thoại trong giờ học.",
-    show_rules_to_students: true,
-  },
-  {
-    class_id: 'CLS_COMM_01',
-    class_code: 'COMM82',
-    class_name: 'English Communication — Luyện phản xạ & Pronunciation',
-    course_name: 'English Communication',
-    schedule: 'T3,T5 - 18:30-20:30',
-    campus: 'CS1',
-    status: 'in_progress',
-    start_date: '2026-11-15',
-    end_date: '2027-01-15',
-    total_sessions: 16,
-    completed_sessions: 4,
-    max_students: 15,
-    current_students: 7,
-    class_type: 'communication',
-    avg_score: '8.8',
-    teacher_id: 'STF003',
-    teacher_name: 'Lê Minh Cường',
-    days_of_week: 'T3,T5',
-    rules_content: "Cố gắng đi học đều; báo trước khi nghỉ.\nHoàn thành bài tập trong tuần.",
-    show_rules_to_students: true,
-  },
-  {
-    class_id: 'CLS_SELF_01',
-    class_code: 'SELF91',
-    class_name: 'TOEIC 4 Kỹ năng 650+ — Tự học có định hướng',
-    course_name: 'TOEIC 4 Kỹ năng 650+',
-    schedule: 'Mở bài thứ 2 hàng tuần',
-    campus: 'CS1',
-    status: 'in_progress',
-    start_date: '2026-11-10',
-    end_date: '2027-02-10',
-    total_sessions: 16,
-    completed_sessions: 4,
-    max_students: 30,
-    current_students: 8,
-    class_type: 'self_study',
-    avg_score: '8.2',
-    teacher_id: 'STF003',
-    teacher_name: 'Lê Minh Cường',
-    days_of_week: 'T2',
-    rules_content: 'Hoàn thành 100% bài tập được giao đúng hạn.',
-    show_rules_to_students: true,
-  },
-  {
-    class_id: 'CLS_TRIAL_01',
-    class_code: 'TR8821',
-    class_name: 'IELTS Intensive 6.5+ — Lớp học thử cuối tuần',
-    course_name: 'IELTS Intensive 6.5+',
-    schedule: 'T7,CN - 09:00-11:00',
-    campus: 'CS1',
-    status: 'in_progress',
-    start_date: '2026-11-21',
-    end_date: '2026-12-15',
-    total_sessions: 6,
-    completed_sessions: 2,
-    max_students: 15,
-    current_students: 7,
-    class_type: 'trial',
-    avg_score: '8.4',
-    teacher_id: 'STF004',
-    teacher_name: 'Phạm Thị Dung',
-    days_of_week: 'T7,CN',
-    rules_content: 'Mang theo sổ tay và tài liệu được phát.',
-    show_rules_to_students: true,
-  },
-];
+export const centerClassData: CenterClassItem[] = roster.centerClasses as CenterClassItem[];
 
 // === Attendance Generator & Dataset ===
 function generateAttendance(studentId: string, classId: string, sessions: Session[]): Attendance[] {
   const records: Attendance[] = [];
   const completedSessions = sessions.filter(s => s.is_completed && s.class_id === classId);
 
-  // Predictable seed rate per student
-  const rates: Record<string, number> = {
-    'SV_NN': 0.95, 'SV001': 0.96, 'SV002': 0.88, 'SV003': 0.72, 'SV004': 0.94,
-    'SV005': 0.62, 'SV006': 0.91, 'SV007': 0.98, 'SV008': 0.84, 'SV009': 0.70,
-    'SV010': 0.86, 'SV011': 0.93, 'SV012': 0.60, 'SV013': 0.85, 'SV014': 0.92,
-    'SV015': 0.97, 'SV016': 0.68, 'SV017': 0.90, 'SV018': 0.89, 'SV019': 0.65,
-    'SV020': 0.88, 'SV021': 0.94, 'SV022': 0.82, 'SV023': 0.67, 'SV024': 0.95,
-    'SV025': 0.70, 'SV026': 0.93, 'SV027': 0.87, 'SV028': 0.92, 'SV029': 0.88,
-    'SV030': 0.91, 'SV031': 0.83, 'SV032': 0.64, 'SV033': 0.95, 'SV034': 0.66, 'SV035': 0.96,
-  };
-
-  const rate = rates[studentId] || 0.88;
+  const rates: Record<string, number> = roster.attendanceRates;
+  const rate = rates[studentId] ?? 0.88;
   const numId = parseInt(studentId.replace(/[^0-9]/g, '')) || 99;
 
   completedSessions.forEach((session, idx) => {

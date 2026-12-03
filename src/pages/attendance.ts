@@ -7,6 +7,7 @@
 import type { AttendanceStatus } from '../types.ts';
 import { classData, sessionData, attendanceData, enrollmentData, studentData, classAssignmentData, centerClassData } from '../data.ts';
 import { getState } from '../state.ts';
+import { fetchAttendanceApi, fetchSessionsApi, markAttendanceApi } from '../api.ts';
 import {
   icons,
   formatDate,
@@ -113,7 +114,7 @@ function renderAttendanceRows(classId: string, sessionId: string): string {
     );
     const status: AttendanceStatus = record?.status ?? 'absent';
     const recordedAt = record?.recorded_at ? formatDateTime(record.recorded_at) : '—';
-    const notes = record?.notes ?? '—';
+    const notes = (record?.notes ?? '—').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
     return `
       <tr style="border-bottom:1px solid #F5EFEB;transition:background 0.15s ease" onmouseover="this.style.background='#FAF7F2'" onmouseout="this.style.background='transparent'">
@@ -452,47 +453,82 @@ export function initAttendancePage(): void {
     }
   }
 
+  let attendanceRead = 0;
+  let savingAttendance = false;
+
+  async function refreshAttendance(classId: string) {
+    const request = ++attendanceRead;
+    if (!classId) return;
+
+    const [records, sessions] = await Promise.all([fetchAttendanceApi(classId), fetchSessionsApi(classId)]);
+    if (request !== attendanceRead || !classFilter?.isConnected) return;
+
+    if (records) {
+      const otherClasses = attendanceData.filter(record => record.class_id !== classId);
+      attendanceData.splice(0, attendanceData.length, ...otherClasses, ...records);
+    }
+    if (sessions) {
+      const completions = new Map(sessions.map(session => [session.session_id, Boolean(session.is_completed)]));
+      for (const session of getSessionsForClass(classId)) {
+        const completed = completions.get(session.session_id);
+        if (completed !== undefined) session.is_completed = completed;
+      }
+      const cls = classData.find(item => item.class_id === classId);
+      if (cls) cls.completed_sessions = sessions.filter(session => session.is_completed).length;
+      const selectedSession = sessionFilter?.value;
+      populateSessions();
+      if (sessionFilter && selectedSession) sessionFilter.value = selectedSession;
+    }
+    updateTable();
+    updateSummary();
+  }
+
+  async function saveAttendance(items: Array<{ student_id: string; status: AttendanceStatus }>, successMessage: string) {
+    const classId = classFilter?.value ?? '';
+    const sessionId = sessionFilter?.value ?? '';
+    if (savingAttendance || !classId || !sessionId || items.length === 0) return;
+
+    savingAttendance = true;
+    ++attendanceRead;
+    const result = await markAttendanceApi({
+      class_id: classId,
+      session_id: sessionId,
+      items,
+      marked_by: getState().currentUser?.staff_id,
+    });
+    savingAttendance = false;
+    if (!result) {
+      showToast('Không thể lưu điểm danh. Kiểm tra kết nối và thử lại.', 'error');
+      return;
+    }
+
+    const changedStudents = new Set(items.map(item => item.student_id));
+    const keptRecords = attendanceData.filter(record =>
+      record.class_id !== classId || record.session_id !== sessionId || !changedStudents.has(record.student_id)
+    );
+    attendanceData.splice(0, attendanceData.length, ...keptRecords, ...result.records);
+    const session = sessionData.find(item => item.session_id === sessionId);
+    if (session) session.is_completed = true;
+    const cls = classData.find(item => item.class_id === classId);
+    if (cls) cls.completed_sessions = result.completed_sessions;
+
+    if (classFilter?.isConnected) {
+      void refreshAttendance(classFilter.value);
+      updateTable();
+      updateSummary();
+      showToast(successMessage, 'success');
+    }
+  }
+
   function bindMarkStatusButtons() {
-    document.querySelectorAll('.btn-mark-status').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const el = btn as HTMLElement;
-        const studentId = el.dataset.student;
-        const newStatus = el.dataset.status as AttendanceStatus;
-        const classId = classFilter?.value ?? '';
-        const sessionId = sessionFilter?.value ?? '';
-
-        if (!studentId || !classId || !sessionId || !newStatus) return;
-
-        let record = attendanceData.find(a => a.student_id === studentId && a.class_id === classId && a.session_id === sessionId);
-        if (record) {
-          record.status = newStatus;
-          record.recorded_at = new Date().toISOString();
-        } else {
-          attendanceData.push({
-            attendance_id: `ATT-${studentId}-${sessionId}`,
-            student_id: studentId,
-            class_id: classId,
-            session_id: sessionId,
-            status: newStatus,
-            recorded_at: new Date().toISOString(),
-            recorded_by: 'STF001',
-          });
+    document.querySelectorAll<HTMLElement>('.btn-mark-status').forEach(button => {
+      button.addEventListener('click', event => {
+        event.stopPropagation();
+        const studentId = button.dataset.student;
+        const status = button.dataset.status as AttendanceStatus;
+        if (studentId && status) {
+          void saveAttendance([{ student_id: studentId, status }], 'Đã cập nhật trạng thái: ' + attendanceLabels[status]);
         }
-
-        // Tự động chốt buổi học hoàn thành & cập nhật tiến độ lớp (UC-08)
-        const session = sessionData.find(s => s.session_id === sessionId);
-        if (session && !session.is_completed) {
-          session.is_completed = true;
-          const cls = classData.find(c => c.class_id === classId);
-          if (cls) {
-            cls.completed_sessions = sessionData.filter(s => s.class_id === classId && s.is_completed).length;
-          }
-        }
-
-        updateTable();
-        updateSummary();
-        showToast(`Đã cập nhật trạng thái: ${attendanceLabels[newStatus]}`, 'success');
       });
     });
   }
@@ -502,6 +538,7 @@ export function initAttendancePage(): void {
     populateSessions();
     updateTable();
     updateSummary();
+    void refreshAttendance(classFilter.value);
   });
 
   sessionFilter?.addEventListener('change', () => {
@@ -524,37 +561,8 @@ export function initAttendancePage(): void {
     }
 
     const students = getEnrolledStudents(classId);
-    students.forEach(s => {
-      let record = attendanceData.find(a => a.student_id === s.student_id && a.class_id === classId && a.session_id === sessionId);
-      if (record) {
-        record.status = 'present';
-        record.recorded_at = new Date().toISOString();
-      } else {
-        attendanceData.push({
-          attendance_id: `ATT-${s.student_id}-${sessionId}`,
-          student_id: s.student_id,
-          class_id: classId,
-          session_id: sessionId,
-          status: 'present',
-          recorded_at: new Date().toISOString(),
-          recorded_by: 'STF001',
-        });
-      }
-    });
-
-    // Tự động chốt buổi học hoàn thành & cập nhật tiến độ lớp (UC-08)
-    const session = sessionData.find(s => s.session_id === sessionId);
-    if (session && !session.is_completed) {
-      session.is_completed = true;
-      const cls = classData.find(c => c.class_id === classId);
-      if (cls) {
-        cls.completed_sessions = sessionData.filter(s => s.class_id === classId && s.is_completed).length;
-      }
-    }
-
-    updateTable();
-    updateSummary();
-    showToast(`Đã điểm danh Có mặt cho toàn bộ ${students.length} học viên!`, 'success');
+    const items = students.map(student => ({ student_id: student.student_id, status: 'present' as const }));
+    void saveAttendance(items, 'Đã điểm danh Có mặt cho toàn bộ ' + students.length + ' học viên!');
   });
 
   // Export button
@@ -591,16 +599,6 @@ export function initAttendancePage(): void {
   // Initial bind for action buttons
   bindMarkStatusButtons();
 
-  // Set initial count
-  const classId = classFilter?.value ?? '';
-  const sessionId = sessionFilter?.value ?? '';
-  if (classId && sessionId) {
-    const students = getEnrolledStudents(classId);
-    if (countEl) countEl.textContent = `${students.length} học viên`;
-    const session = sessionData.find(s => s.session_id === sessionId);
-    const cls = classData.find(c => c.class_id === classId);
-    if (titleEl && cls && session) {
-      titleEl.innerHTML = `<span>📝</span> Điểm danh — ${cls.class_code} — Buổi ${session.session_number} (${formatDate(session.date)})`;
-    }
-  }
+  updateTable();
+  void refreshAttendance(classFilter?.value ?? '');
 }

@@ -4,6 +4,7 @@
 
 import sqlite3
 import os
+from pathlib import Path
 from typing import List, Dict, Any, Optional
 
 # EDUTRACK_DB_PATH lets a host point the DB at a persistent volume (e.g. /data/edutrack.db)
@@ -15,6 +16,7 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 def init_db():
+    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     conn = get_connection()
     cursor = conn.cursor()
 

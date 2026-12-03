@@ -3,6 +3,8 @@
 // Connects Frontend to FastAPI Backend (port 8000)
 // ============================================
 
+import type { Attendance } from './types.ts';
+
 // Dev: separate uvicorn on :8000. Prod build: served by FastAPI itself, so same-origin '/api'. VITE_API_URL overrides both.
 export const API_BASE_URL: string = import.meta.env.VITE_API_URL
   ?? (import.meta.env.DEV ? 'http://127.0.0.1:8000/api' : '/api');
@@ -110,8 +112,9 @@ export async function createClassApi(data: {
 
 // === Attendance ===
 export async function fetchAttendanceApi(classId: string, sessionId?: string) {
-  const q = sessionId ? `?class_id=${classId}&session_id=${sessionId}` : `?class_id=${classId}`;
-  return apiFetch<any[]>(`/attendance${q}`);
+  const query = new URLSearchParams({ class_id: classId });
+  if (sessionId) query.set('session_id', sessionId);
+  return apiFetch<Attendance[]>(`/attendance?${query}`);
 }
 
 export async function markAttendanceApi(data: {
@@ -120,7 +123,7 @@ export async function markAttendanceApi(data: {
   items: Array<{ student_id: string; status: 'present' | 'late' | 'absent' | 'excused' }>;
   marked_by?: string;
 }) {
-  return apiFetch<{ message: string; count: number }>('/attendance/mark', {
+  return apiFetch<{ message: string; count: number; records: Attendance[]; completed_sessions: number }>('/attendance/mark', {
     method: 'POST',
     body: JSON.stringify(data),
   });

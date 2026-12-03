@@ -3,6 +3,11 @@ services:
   - type: web
     name: edutrack
     runtime: docker
+    branch: main
     plan: free
+    dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
-    autoDeploy: true
+    autoDeployTrigger: commit
+    envVars:
+      - key: EDUTRACK_DB_PATH
+        value: /app/storage/edutrack.db

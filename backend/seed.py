@@ -3,7 +3,10 @@
 # Populates SQLite with complete initial dataset
 # ============================================
 
+import json
 import math
+from collections import defaultdict
+from pathlib import Path
 from datetime import datetime, timedelta
 from database import get_connection, init_db
 
@@ -13,6 +16,17 @@ def _insert(cursor, table, rows):
         return
     cols = [r[1] for r in cursor.execute(f"PRAGMA table_info({table})")][:len(rows[0])]
     cursor.executemany(f"INSERT INTO {table} ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", rows)
+
+
+def _insert_demo_rows(cursor, table, rows):
+    columns = [column[1] for column in cursor.execute(f"PRAGMA table_info({table})")]
+    for row in rows:
+        fields = [column for column in columns if column in row]
+        placeholders = ",".join("?" for _ in fields)
+        cursor.execute(
+            f"INSERT INTO {table} ({','.join(fields)}) VALUES ({placeholders})",
+            [row[field] for field in fields],
+        )
 
 def seed():
     init_db()
@@ -27,122 +41,67 @@ def seed():
 
     print("Seeding initial EduTrack data...")
 
-    # 1. Staff
-    staff_records = [
-        ('STF001', 'Nguyễn Văn An', 'an.nguyen@edu.vn', '0901234561', 'admin', 'CS1', 'NA', 1),
-        ('STF003', 'Lê Minh Cường', 'cuong.le@edu.vn', '0901234563', 'teacher', 'CS1', 'LC', 1),
-        ('STF004', 'Phạm Thị Dung', 'dung.pham@edu.vn', '0901234564', 'teacher', 'CS2', 'PD', 1),
-        ('STF005', 'Hoàng Văn Em', 'em.hoang@edu.vn', '0901234565', 'teaching_assistant', 'CS1', 'HE', 1),
-        ('STF006', 'Võ Thị Phương', 'phuong.vo@edu.vn', '0901234566', 'teaching_assistant', 'CS2', 'VP', 1),
+    fixture_path = Path(__file__).resolve().parent.parent / "shared" / "demo-roster.json"
+    with fixture_path.open(encoding="utf-8") as fixture_file:
+        roster = json.load(fixture_file)
+
+    staff_names = {person["staff_id"]: person["full_name"] for person in roster["staff"]}
+    teacher_ids = {item["class_id"]: item["teacher_id"] for item in roster["classAssignments"]}
+    classes = [
+        {"class_type": "regular", **item, "teacher_id": teacher_ids[item["class_id"]]}
+        for item in roster["courses"] + roster["centerClasses"]
     ]
-    _insert(cursor, "staff", staff_records)
+    _insert_demo_rows(cursor, "staff", roster["staff"])
+    _insert_demo_rows(cursor, "students", roster["students"])
+    _insert_demo_rows(cursor, "classes", classes)
+    _insert_demo_rows(cursor, "enrollments", roster["enrollments"])
+    _insert_demo_rows(cursor, "class_assignments", roster["classAssignments"])
 
-    # 2. Students
-    student_records = [
-        ('SV001', 'HV2026001', 'Nguyễn Minh Khôi', 'khoi.nm@email.com', '0912345001', 'active', 'CS1', '2026-09-01', 'NK', '2005-03-15'),
-        ('SV002', 'HV2026002', 'Trần Thu Hà', 'ha.tt@email.com', '0912345002', 'active', 'CS1', '2026-09-01', 'TH', '2004-07-22'),
-        ('SV003', 'HV2026003', 'Lê Quang Huy', 'huy.lq@email.com', '0912345003', 'active', 'CS1', '2026-09-01', 'LH', '2005-01-10'),
-        ('SV004', 'HV2026004', 'Phạm Ngọc Linh', 'linh.pn@email.com', '0912345004', 'active', 'CS1', '2026-09-15', 'PL', '2004-11-05'),
-        ('SV005', 'HV2026005', 'Hoàng Đức Mạnh', 'manh.hd@email.com', '0912345005', 'active', 'CS1', '2026-09-15', 'HM', '2005-05-28'),
-        ('SV006', 'HV2026006', 'Võ Thanh Nhân', 'nhan.vt@email.com', '0912345006', 'active', 'CS2', '2026-09-01', 'VN', '2004-09-18'),
-        ('SV007', 'HV2026007', 'Đặng Thị Oanh', 'oanh.dt@email.com', '0912345007', 'active', 'CS2', '2026-09-01', 'DO', '2005-02-14'),
-        ('SV008', 'HV2026008', 'Bùi Văn Phúc', 'phuc.bv@email.com', '0912345008', 'active', 'CS2', '2026-09-15', 'BP', '2004-12-03'),
-        ('SV009', 'HV2026009', 'Mai Thị Quỳnh', 'quynh.mt@email.com', '0912345009', 'active', 'CS1', '2026-10-01', 'MQ', '2005-06-20'),
-        ('SV010', 'HV2026010', 'Đinh Công Sơn', 'son.dc@email.com', '0912345010', 'active', 'CS2', '2026-10-01', 'DS', '2004-08-11'),
-        ('SV011', 'HV2026011', 'Lý Thị Trang', 'trang.lt@email.com', '0912345011', 'active', 'CS1', '2026-09-01', 'LT', '2005-04-07'),
-        ('SV012', 'HV2026012', 'Cao Hữu Uyên', 'uyen.ch@email.com', '0912345012', 'inactive', 'CS2', '2026-09-01', 'CU', '2004-10-25'),
-    ]
-    _insert(cursor, "students", student_records)
+    sessions = list(roster["standaloneSessions"])
+    for series in roster["sessionSeries"]:
+        start = datetime.fromisoformat(series["start_date"])
+        for index in range(series["total_sessions"]):
+            session_number = index + 1
+            sessions.append({
+                "session_id": f"{series['class_id']}-S{session_number:02d}",
+                "class_id": series["class_id"],
+                "session_number": session_number,
+                "date": (start + timedelta(days=index * 2)).date().isoformat(),
+                "start_time": series["start_time"],
+                "end_time": series["end_time"],
+                "topic": f"Buổi {session_number}",
+                "is_completed": session_number <= series["completed_sessions"],
+                "teacher_id": series["teacher_id"],
+                "teacher_name": staff_names[series["teacher_id"]],
+                "room": series["room"],
+            })
+    _insert_demo_rows(cursor, "sessions", sessions)
 
-    # 3. Classes
-    class_records = [
-        ('CLS001', 'ENG-A1-01', 'Tiếng Anh A1 - Lớp 01', 'Tiếng Anh A1', 'T2/T4/T6 - 18:00-20:00', 'CS1', 'in_progress', '2026-09-02', '2026-12-27', 48, 32, 25, 6),
-        ('CLS002', 'ENG-A2-01', 'Tiếng Anh A2 - Lớp 01', 'Tiếng Anh A2', 'T3/T5/T7 - 09:00-11:00', 'CS1', 'in_progress', '2026-09-03', '2026-12-28', 48, 30, 20, 4),
-        ('CLS003', 'IELTS-5.5-01', 'IELTS 5.5 - Lớp 01', 'IELTS 5.5', 'T2/T4/T6 - 14:00-16:00', 'CS2', 'in_progress', '2026-09-02', '2026-12-27', 48, 28, 18, 4),
-        ('CLS004', 'TOEIC-600-01', 'TOEIC 600 - Lớp 01', 'TOEIC 600', 'T3/T5 - 18:00-20:30', 'CS1', 'in_progress', '2026-10-01', '2026-01-30', 36, 18, 22, 3),
-        ('CLS005', 'ENG-B1-01', 'Tiếng Anh B1 - Lớp 01', 'Tiếng Anh B1', 'T7/CN - 08:00-11:00', 'CS2', 'upcoming', '2026-01-06', '2026-04-30', 36, 0, 20, 0),
-    ]
-    _insert(cursor, "classes", class_records)
-
-    # 4. Enrollments
-    enrollment_records = [
-        ('ENR001', 'SV001', 'CLS001', '2026-09-02', '2026-12-27', 'active'),
-        ('ENR002', 'SV002', 'CLS001', '2026-09-02', '2026-12-27', 'active'),
-        ('ENR003', 'SV003', 'CLS001', '2026-09-02', '2026-12-27', 'active'),
-        ('ENR004', 'SV004', 'CLS001', '2026-09-15', '2026-12-27', 'active'),
-        ('ENR005', 'SV005', 'CLS001', '2026-09-15', '2026-12-27', 'active'),
-        ('ENR006', 'SV011', 'CLS001', '2026-09-02', '2026-12-27', 'active'),
-        ('ENR007', 'SV001', 'CLS002', '2026-09-03', '2026-12-28', 'active'),
-        ('ENR008', 'SV009', 'CLS002', '2026-10-01', '2026-12-28', 'active'),
-        ('ENR009', 'SV011', 'CLS002', '2026-09-03', '2026-12-28', 'active'),
-        ('ENR020', 'SV002', 'CLS002', '2026-09-03', '2026-12-28', 'active'),
-        ('ENR010', 'SV006', 'CLS003', '2026-09-02', '2026-12-27', 'active'),
-        ('ENR011', 'SV007', 'CLS003', '2026-09-02', '2026-12-27', 'active'),
-        ('ENR012', 'SV008', 'CLS003', '2026-09-15', '2026-12-27', 'active'),
-        ('ENR013', 'SV010', 'CLS003', '2026-10-01', '2026-12-27', 'active'),
-        ('ENR014', 'SV005', 'CLS004', '2026-10-01', '2026-01-30', 'active'),
-        ('ENR015', 'SV009', 'CLS004', '2026-10-01', '2026-01-30', 'active'),
-        ('ENR016', 'SV003', 'CLS004', '2026-10-01', '2026-01-30', 'active'),
-    ]
-    _insert(cursor, "enrollments", enrollment_records)
-
-    # 5. Class Assignments
-    assignment_records = [
-        ('CA001', 'CLS001', 'STF003', 'STF005', '2026-09-02', '2026-12-27'),
-        ('CA002', 'CLS002', 'STF003', 'STF006', '2026-09-03', '2026-12-28'),
-        ('CA003', 'CLS003', 'STF004', 'STF006', '2026-09-02', '2026-12-27'),
-        ('CA004', 'CLS004', 'STF003', 'STF005', '2026-10-01', '2026-01-30'),
-        ('CA005', 'CLS005', 'STF004', 'STF006', '2026-01-06', '2026-04-30'),
-    ]
-    _insert(cursor, "class_assignments", assignment_records)
-
-    # 6. Sessions
-    def create_sessions(class_id, total, completed, start_str):
-        sessions = []
-        base = datetime.strptime(start_str, "%Y-%m-%d")
-        for i in range(1, total + 1):
-            s_date = base + timedelta(days=(i - 1) * 2)
-            s_id = f"{class_id}-S{i:02d}"
-            sessions.append((s_id, class_id, i, s_date.strftime("%Y-%m-%d"), '18:00', '20:00', f'Buổi {i}', 1 if i <= completed else 0))
-        return sessions
-
-    all_sessions = []
-    all_sessions += create_sessions('CLS001', 48, 32, '2026-09-02')
-    all_sessions += create_sessions('CLS002', 48, 30, '2026-09-03')
-    all_sessions += create_sessions('CLS003', 48, 28, '2026-09-02')
-    all_sessions += create_sessions('CLS004', 36, 18, '2026-10-01')
-    _insert(cursor, "sessions", all_sessions)
-
-    # 7. Attendance
-    attendance_rates = {
-        'SV001': 0.95, 'SV002': 0.88, 'SV003': 0.75,
-        'SV004': 0.92, 'SV005': 0.65, 'SV006': 0.90,
-        'SV007': 0.97, 'SV008': 0.82, 'SV009': 0.70,
-        'SV010': 0.85, 'SV011': 0.93, 'SV012': 0.60,
-    }
+    completed_sessions = defaultdict(list)
+    for session in sessions:
+        if session["is_completed"]:
+            completed_sessions[session["class_id"]].append(session)
 
     attendance_records = []
-    for enr in enrollment_records:
-        student_id, class_id = enr[1], enr[2]
-        rate = attendance_rates.get(student_id, 0.85)
-        # get completed sessions for this class
-        class_completed_sessions = [s for s in all_sessions if s[1] == class_id and s[7] == 1]
-        for idx, s in enumerate(class_completed_sessions):
-            num = int(student_id.replace('SV', ''))
-            rand = math.sin(idx * 1000 + num * 100) * 0.5 + 0.5
-            if rand < rate * 0.9:
-                status = 'present'
-            elif rand < rate:
-                status = 'late'
-            elif rand < rate + 0.03:
-                status = 'excused'
+    for enrollment in roster["enrollments"]:
+        student_id = enrollment["student_id"]
+        class_id = enrollment["class_id"]
+        rate = roster["attendanceRates"].get(student_id, 0.88)
+        student_number = int("".join(filter(str.isdigit, student_id)) or 99)
+        for index, session in enumerate(completed_sessions[class_id]):
+            value = math.sin(index * 73 + student_number * 17) * 0.5 + 0.5
+            if value < rate * 0.9:
+                status = "present"
+            elif value < rate:
+                status = "late"
+            elif value < rate + 0.04:
+                status = "excused"
             else:
-                status = 'absent'
-            
-            att_id = f"ATT-{student_id}-{s[0]}"
+                status = "absent"
             attendance_records.append((
-                att_id, student_id, class_id, s[0], status,
-                f"{s[3]}T20:05:00", 'STF005', None
+                f"ATT-{student_id}-{session['session_id']}", student_id, class_id,
+                session["session_id"], status, f"{session['date']}T20:05:00",
+                "STF006" if "003" in class_id or "005" in class_id else "STF005", None,
             ))
     _insert(cursor, "attendance", attendance_records)
 

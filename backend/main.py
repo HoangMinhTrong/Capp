@@ -2,12 +2,14 @@
 # EduTrack - FastAPI Backend Server
 # ============================================
 
-from fastapi import FastAPI, HTTPException, Query, status
-from fastapi.middleware.cors import CORSMiddleware
+from contextlib import closing
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any
 import uuid
 import os
+
+from fastapi import FastAPI, HTTPException, Query, status
+from fastapi.middleware.cors import CORSMiddleware
 
 from database import query_all, query_one, execute_cmd, init_db, get_connection
 from seed import seed
@@ -543,19 +545,23 @@ def ensure_recent_4students_data():
 @app.on_event("startup")
 def startup_event():
     init_db()
-    seed()
-    ensure_teacher_seed_data()
-    ensure_student_monitoring_seed()
-    ensure_grading_seed_data()
-    ensure_recent_4students_data()
-    practice_service.ensure_personalized_practice_seed()
-    practice_service.ensure_recent_practice_for_4students()
+    with closing(get_connection()) as conn:
+        if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
+            seed()
+            ensure_teacher_seed_data()
+            ensure_student_monitoring_seed()
+            ensure_grading_seed_data()
+            ensure_recent_4students_data()
+            practice_service.ensure_personalized_practice_seed()
+            practice_service.ensure_recent_practice_for_4students()
+            conn.execute("PRAGMA user_version = 1")
     print("[INFO] EduTrack Python Backend is ready and listening on port 8000!")
 
-def log_audit(user_id: str, user_name: str, user_role: str, action: str, entity_type: str, entity_id: str, changes: str):
+def log_audit(user_id: str, user_name: str, user_role: str, action: str, entity_type: str, entity_id: str, changes: str, *, conn=None):
     log_id = f"LOG{uuid.uuid4().hex[:6].upper()}"
     timestamp = datetime.now().isoformat()
-    execute_cmd(
+    execute = conn.execute if conn is not None else execute_cmd
+    execute(
         """INSERT INTO audit_logs (log_id, user_id, user_name, user_role, action, entity_type, entity_id, changes, timestamp)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (log_id, user_id, user_name, user_role, action, entity_type, entity_id, changes, timestamp)
@@ -567,11 +573,13 @@ def log_audit(user_id: str, user_name: str, user_role: str, action: str, entity_
 
 @app.get("/api/health")
 def health_check():
+    query_one("SELECT COUNT(*) FROM staff")
     return {
         "status": "healthy",
         "service": "EduTrack FastAPI Backend",
         "timestamp": datetime.now().isoformat(),
-        "database": "SQLite (edutrack.db)"
+        "database": "SQLite (edutrack.db)",
+        "revision": os.environ.get("RENDER_GIT_COMMIT"),
     }
 
 @app.get("/api/dashboard/stats")
@@ -1665,29 +1673,56 @@ def get_attendance(class_id: str, session_id: Optional[str] = None):
 
 @app.post("/api/attendance/mark")
 def mark_attendance(req: models.MarkAttendanceRequest):
+    if not req.items:
+        raise HTTPException(status_code=422, detail="Danh sách điểm danh trống.")
+
     now_str = datetime.now().isoformat()
-    for item in req.items:
-        att_id = f"ATT-{item.student_id}-{req.session_id}"
-        # Insert or replace
-        execute_cmd("""
-            INSERT INTO attendance (attendance_id, student_id, class_id, session_id, status, recorded_at, recorded_by)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(attendance_id) DO UPDATE SET
-                status = excluded.status,
-                recorded_at = excluded.recorded_at,
-                recorded_by = excluded.recorded_by
-        """, (att_id, item.student_id, req.class_id, req.session_id, item.status, now_str, req.marked_by))
+    items = {item.student_id: item.status for item in req.items}
+    with closing(get_connection()) as conn, conn:
+        session = conn.execute(
+            "UPDATE sessions SET is_completed = 1 WHERE session_id = ? AND class_id = ?",
+            (req.session_id, req.class_id),
+        )
+        if not session.rowcount:
+            raise HTTPException(status_code=404, detail="Buổi học không thuộc lớp này.")
 
-    # Mark session as completed
-    execute_cmd("UPDATE sessions SET is_completed = 1 WHERE session_id = ?", (req.session_id,))
-    
-    # Recalculate completed sessions
-    comp_row = query_one("SELECT COUNT(*) as count FROM sessions WHERE class_id = ? AND is_completed = 1", (req.class_id,))
-    execute_cmd("UPDATE classes SET completed_sessions = ? WHERE class_id = ?", (comp_row["count"], req.class_id))
+        records = []
+        for student_id, attendance_status in items.items():
+            existing = conn.execute(
+                """SELECT attendance_id FROM attendance
+                    WHERE student_id = ? AND class_id = ? AND session_id = ?
+                    ORDER BY recorded_at DESC LIMIT 1""",
+                (student_id, req.class_id, req.session_id),
+            ).fetchone()
+            attendance_id = existing["attendance_id"] if existing else f"ATT-{student_id}-{req.session_id}"
+            record = conn.execute("""
+                INSERT INTO attendance (attendance_id, student_id, class_id, session_id, status, recorded_at, recorded_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(attendance_id) DO UPDATE SET
+                    status = excluded.status,
+                    recorded_at = excluded.recorded_at,
+                    recorded_by = excluded.recorded_by
+                RETURNING *
+            """, (attendance_id, student_id, req.class_id, req.session_id, attendance_status, now_str, req.marked_by)).fetchone()
+            records.append(dict(record))
 
-    log_audit(req.marked_by, "Giáo viên/Trợ giảng", "teacher", "UPDATE", "Attendance", req.session_id, f"Điểm danh cho {len(req.items)} học viên lớp {req.class_id}")
+        completed_sessions = conn.execute(
+            "SELECT COUNT(*) FROM sessions WHERE class_id = ? AND is_completed = 1", (req.class_id,),
+        ).fetchone()[0]
+        conn.execute(
+            "UPDATE classes SET completed_sessions = ? WHERE class_id = ?", (completed_sessions, req.class_id),
+        )
+        log_audit(
+            req.marked_by, "Giáo viên/Trợ giảng", "teacher", "UPDATE", "Attendance", req.session_id,
+            f"Điểm danh cho {len(records)} học viên lớp {req.class_id}", conn=conn,
+        )
 
-    return {"message": "Đã lưu điểm danh thành công", "count": len(req.items)}
+    return {
+        "message": "Đã lưu điểm danh thành công",
+        "count": len(records),
+        "records": records,
+        "completed_sessions": completed_sessions,
+    }
 
 # ============================================
 # 6. Assessments & Scores
