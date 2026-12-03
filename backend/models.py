@@ -89,12 +89,17 @@ class CreateQuizRequest(BaseModel):
 
 # Support Tickets
 class CreateTicketRequest(BaseModel):
+    ticket_id: Optional[str] = None
     student_id: str
     class_id: Optional[str] = None
     category: Literal['lesson', 'attendance', 'score', 'schedule', 'technical', 'tuition', 'other']
     title: str
     description: str
     priority: Literal['low', 'medium', 'high'] = 'medium'
+    assigned_to: Optional[str] = None
+    sender_id: Optional[str] = None
+    sender_name: Optional[str] = None
+    sender_role: Optional[str] = None
 
 class ReplyTicketRequest(BaseModel):
     sender_id: str
@@ -102,6 +107,9 @@ class ReplyTicketRequest(BaseModel):
     sender_role: str
     content: str
     is_internal_note: bool = False
+    student_id: Optional[str] = None
+    class_id: Optional[str] = None
+    title: Optional[str] = None
 
 class UpdateTicketStatusRequest(BaseModel):
     status: Literal['new', 'in_progress', 'waiting_student', 'escalated', 'resolved', 'closed', 'reopened']
@@ -138,13 +146,23 @@ class ToggleAlertRuleRequest(BaseModel):
 class TeacherInviteRequest(BaseModel):
     email: str
 
+class AcceptTeacherInviteRequest(BaseModel):
+    token: str
+    full_name: Optional[str] = None
+    password: Optional[str] = "123456"
+    login_method: Literal['email', 'google'] = 'email'
+
 class TeacherTransferRequest(BaseModel):
     target_teacher_id: str
+
+class UpdateTeacherRequest(BaseModel):
+    full_name: str
 
 # Center Classes
 class CreateCenterClassRequest(BaseModel):
     course_name: str
     class_name: str
+    class_code: Optional[str] = None
     teacher_id: str
     teacher_name: Optional[str] = None
     class_type: Literal['regular', 'self_study', 'communication', 'trial'] = 'regular'
@@ -160,6 +178,32 @@ class CreateCenterClassRequest(BaseModel):
     auto_lock_months: Optional[int] = 1
     rules: Optional[str] = None
     show_rules_to_students: bool = True
+
+class CreateClassInvitationRequest(BaseModel):
+    class_id: str
+    class_code: str
+    class_name: str
+    course_name: Optional[str] = None
+    student_id: str
+    invited_by_id: str
+    invited_by_name: str
+
+class RespondClassInvitationRequest(BaseModel):
+    student_id: str
+    action: Literal['accept', 'decline']
+
+class CreateLeaveRequest(BaseModel):
+    student_id: str
+    class_id: str
+    leave_date: str
+    reason: str
+
+class RespondLeaveRequest(BaseModel):
+    staff_id: str
+    staff_name: str
+    staff_role: str
+    action: Literal['approved', 'rejected']
+    review_note: Optional[str] = None
 
 class ChangeClassTeacherRequest(BaseModel):
     teacher_id: str
@@ -202,8 +246,49 @@ class GradeSubmissionRequest(BaseModel):
     teacher_id: str
     role: str
     score: float
+    completion_level: Literal['Chưa đạt', 'Đạt', 'Tốt', 'Xuất sắc']
     teacher_feedback: str
     xp_awarded: Optional[int] = None
+
+# Personalized Self-Study Practice
+class CreatePersonalizedAssignmentRequest(BaseModel):
+    student_id: str
+    lesson_id: str
+    class_id: Optional[str] = None
+    assigned_by_id: str
+    assigned_by_name: str
+    assigned_by_role: str
+    skill: Literal['Listening', 'Speaking', 'Reading', 'Writing']
+    reason_note: str
+    due_date: str
+
+class SubmitPracticeAttemptRequest(BaseModel):
+    student_id: str
+    lesson_id: str
+    assignment_id: Optional[str] = None
+    skill: Literal['Listening', 'Speaking', 'Reading', 'Writing']
+    mode: Literal['self_study', 'assigned']
+    score: float
+    max_score: float = 100
+    duration_seconds: int = 300
+    answers_json: Optional[str] = None
+    common_errors: Optional[str] = None
+
+class CreateSkillAssessmentRequest(BaseModel):
+    student_id: str
+    skill: Literal['Listening', 'Speaking', 'Reading', 'Writing']
+    teacher_id: str
+    teacher_name: str
+    teacher_role: str
+    comment: str
+    confirmed_weak: bool = False
+
+class AttemptFeedbackRequest(BaseModel):
+    teacher_id: str
+    teacher_name: str
+    teacher_role: str
+    feedback: str
+
 
 
 

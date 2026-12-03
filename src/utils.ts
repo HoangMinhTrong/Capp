@@ -7,10 +7,22 @@ import type { Role, Campus, AttendanceStatus, TicketStatus, TicketPriority, Tick
 // === Role Labels ===
 export const roleLabels: Record<Role, string> = {
   admin: 'Quản trị viên',
-  teacher: 'Giảng viên',
+  teacher: 'Giáo viên',
   teaching_assistant: 'Trợ giảng',
   student: 'Học viên',
 };
+
+export function renderCompletionLevelBadge(level?: string | null): string {
+  if (!level) return '';
+  const styles: Record<string, { bg: string; color: string; border: string; icon: string }> = {
+    'Chưa đạt': { bg: '#FEE2E2', color: '#DC2626', border: '#FCA5A5', icon: '⚠️' },
+    'Đạt': { bg: '#FEF3C7', color: '#B45309', border: '#FCD34D', icon: '✓' },
+    'Tốt': { bg: '#DBEAFE', color: '#1D4ED8', border: '#93C5FD', icon: '👍' },
+    'Xuất sắc': { bg: '#D1FAE5', color: '#047857', border: '#6EE7B7', icon: '🌟' },
+  };
+  const st = styles[level] || { bg: '#F3F4F6', color: '#374151', border: '#D1D5DB', icon: '•' };
+  return `<span class="badge completion-level-badge" style="display:inline-flex;align-items:center;gap:4px;background:${st.bg};color:${st.color};border:1px solid ${st.border};font-size:11.5px;font-weight:700;padding:3px 10px;border-radius:9999px;white-space:nowrap">${st.icon} ${level}</span>`;
+}
 
 export const campusLabels: Record<Campus, string> = {
   CS1: 'Cơ sở 1',
@@ -315,4 +327,27 @@ export function renderTrendLine(values: number[], color: string, width = 80, hei
   const points = values.map((v, i) => `${i * step},${height - ((v - min) / range) * (height - 4) - 2}`).join(' ');
   
   return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><polyline points="${points}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
+const RESERVED_DEMO_CLASS_CODES = new Set([
+  'ABCDEF', 'FND550', 'IELTS5', 'IELTSF', 'COMM82', 'COMM01', 'SELF91', 'TOEIC6', 'B18832', 'ENGB1'
+]);
+
+export function generateUniqueClassCode(existingCodes: string[]): string {
+  const taken = new Set(RESERVED_DEMO_CLASS_CODES);
+  existingCodes.forEach(c => {
+    if (!c) return;
+    const norm = c.trim().toUpperCase();
+    taken.add(norm);
+    taken.add(norm.replace(/-/g, ''));
+  });
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (let attempt = 0; attempt < 150; attempt++) {
+    let code = '';
+    for (let i = 0; i < 6; i++) {
+      code += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+    if (!taken.has(code)) return code;
+  }
+  return `CLS${Date.now().toString(36).slice(-4).toUpperCase()}`;
 }

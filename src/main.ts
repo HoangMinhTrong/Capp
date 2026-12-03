@@ -3,12 +3,12 @@
 // ============================================
 
 import './index.css';
-import { getState, setState, subscribe, logout, canAccessPage } from './state.ts';
+import { getState, setState, subscribe, logout, canAccessPage, saveTeacherNameOverride } from './state.ts';
 import { roleLabels, icons, ticketPriorityLabels, ticketStatusLabels, showToast, formatTimeAgo, formatDate } from './utils.ts';
 import {
-  studentData, classData, ticketData, messageData,
+  studentData, classData, centerClassData, ticketData, messageData,
   studentAssignmentData, studentSubmissionData, classAssignmentData,
-  enrollmentData, makeupBookingData, quizData
+  enrollmentData, makeupBookingData, quizData, announcementData
 } from './data.ts';
 import { router } from './router.ts';
 import { renderLoginPage, initLoginPage } from './pages/login.ts';
@@ -41,8 +41,8 @@ import { renderAnnouncementsPage, initAnnouncementsPage, checkAndShowUnreadAnnou
 import { renderAccountPage, initAccountPage } from './pages/account.ts';
 import { renderGradingPage, initGradingPage } from './pages/grading.ts';
 import { renderNttToolsModal, initNttToolsModal } from './ntt-tools.ts';
-import { checkBackendOnline } from './api.ts';
-import type { Role } from './types.ts';
+import { checkBackendOnline, fetchNotificationsApi, markNotificationReadApi, markAllNotificationsReadApi, fetchAnnouncementsApi, fetchTeachersApi, fetchTicketsApi } from './api.ts';
+import type { Role, DbNotificationItem } from './types.ts';
 
 // === Sidebar Navigation Config ===
 interface NavItem {
@@ -88,10 +88,87 @@ function saveReadNotifIds(set: Set<string>) {
 }
 
 const readNotifIds = getReadNotifIds();
+let dbNotificationsCache: DbNotificationItem[] = [];
+
+export async function refreshUserNotifications(): Promise<void> {
+  const state = getState();
+  const user = state.currentUser;
+  if (!user || user.role === 'admin') {
+    dbNotificationsCache = [];
+    return;
+  }
+  const targetUserId = user.role === 'student'
+    ? (state.currentStudentView || user.staff_id)
+    : user.staff_id;
+  if (!targetUserId) return;
+
+  try {
+    const [list, ancs, teachersRes, ticketsRes] = await Promise.all([
+      fetchNotificationsApi(targetUserId),
+      fetchAnnouncementsApi().catch(() => null),
+      fetchTeachersApi().catch(() => null),
+      fetchTicketsApi().catch(() => null),
+    ]);
+    if (Array.isArray(ticketsRes)) {
+      ticketsRes.forEach((dt: any) => {
+        if (dt?.ticket_id && !ticketData.some(t => t.ticket_id === dt.ticket_id)) {
+          ticketData.unshift({
+            ticket_id: dt.ticket_id,
+            ticket_code: dt.ticket_code || dt.ticket_id,
+            student_id: dt.student_id,
+            class_id: dt.class_id || 'CLS_NN01',
+            category: dt.category || 'other',
+            title: dt.title || 'Yêu cầu hỗ trợ',
+            description: dt.description || '',
+            priority: dt.priority || 'medium',
+            status: dt.status || 'new',
+            assigned_to: dt.assigned_to || 'STF003',
+            created_at: dt.created_at || new Date().toISOString(),
+            first_response_at: dt.first_response_at,
+            resolved_at: dt.resolved_at,
+            sla_deadline: dt.sla_deadline || new Date().toISOString(),
+            is_sla_breached: Boolean(dt.is_sla_breached),
+          });
+        }
+      });
+    }
+    if (teachersRes && Array.isArray(teachersRes.teachers)) {
+      teachersRes.teachers.forEach((t: any) => {
+        if (t.staff_id && t.full_name) {
+          saveTeacherNameOverride(t.staff_id, t.full_name, t.avatar_initials);
+        }
+      });
+    }
+    if (Array.isArray(ancs)) {
+      ancs.forEach(a => {
+        if (!announcementData.some(existing => existing.announcement_id === a.announcement_id)) {
+          announcementData.unshift(a);
+        }
+      });
+    }
+    if (Array.isArray(list)) {
+      dbNotificationsCache = list;
+      let changed = false;
+      list.forEach((n: DbNotificationItem) => {
+        if (n.is_read === 1 && !readNotifIds.has(n.notif_id)) {
+          readNotifIds.add(n.notif_id);
+          changed = true;
+        }
+      });
+      if (changed) saveReadNotifIds(readNotifIds);
+      updateBadgeUI();
+    }
+  } catch { /* ignore when offline */ }
+}
 
 export function markNotificationAsRead(id: string) {
   readNotifIds.add(id);
   saveReadNotifIds(readNotifIds);
+  const cached = dbNotificationsCache.find(n => n.notif_id === id);
+  if (cached) {
+    cached.is_read = 1;
+    markNotificationReadApi(id).catch(() => { });
+  }
   updateBadgeUI();
 }
 
@@ -99,6 +176,15 @@ export function markAllNotificationsAsRead() {
   const notifs = getUserNotifications();
   notifs.forEach(n => readNotifIds.add(n.id));
   saveReadNotifIds(readNotifIds);
+  dbNotificationsCache.forEach(n => { n.is_read = 1; });
+  const state = getState();
+  const user = state.currentUser;
+  const targetUserId = user?.role === 'student'
+    ? (state.currentStudentView || user.staff_id)
+    : user?.staff_id;
+  if (targetUserId) {
+    markAllNotificationsReadApi(targetUserId).catch(() => { });
+  }
   updateBadgeUI();
   showToast('Đã đánh dấu tất cả thông báo là đã đọc', 'success');
 }
@@ -144,9 +230,49 @@ export function getUserNotifications(): AppNotificationItem[] {
   const isStudent = user.role === 'student';
   const currentStudentId = state.currentStudentView || user.staff_id;
 
-  // Student persona: strictly personalized notifications (leave request approval, teacher/TA replies, ticket progress)
+  const stripHtmlPreview = (html: string): string => {
+    return (html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  };
+
+  const mapDbNotif = (n: DbNotificationItem): AppNotificationItem => {
+    const icon = n.type === 'practice_assigned'
+      ? icons.upload
+      : n.type === 'practice_feedback'
+        ? icons.check
+        : n.type === 'class_invitation' || n.type === 'class_assigned'
+          ? icons.classes
+          : n.type === 'announcement'
+            ? icons.bell
+            : icons.target;
+    const color = n.type === 'practice_assigned' || n.type === 'class_invitation'
+      ? '#7c3aed'
+      : n.type === 'class_assigned'
+        ? '#0284c7'
+        : n.type === 'practice_feedback'
+          ? '#059669'
+          : n.type === 'announcement'
+            ? '#A93226'
+            : '#2563eb';
+    return {
+      id: n.notif_id,
+      icon,
+      color,
+      title: n.title,
+      sub: n.subtitle || '',
+      link: n.link || (isStudent ? '#/student-quizzes' : '#/students'),
+      time: n.created_at,
+      ticketCode: n.related_id || n.notif_id,
+      detailDescription: n.detail_description || n.subtitle || n.title,
+      actionNote: n.action_note || '',
+      isRead: n.is_read === 1 || readNotifIds.has(n.notif_id),
+    };
+  };
+
+  // Student persona: strictly personalized notifications (leave request approval, teacher/TA replies, ticket progress, personalized practice)
   if (isStudent && currentStudentId) {
-    const notifs: AppNotificationItem[] = [];
+    const notifs: AppNotificationItem[] = dbNotificationsCache
+      .filter(n => n.recipient_id === currentStudentId)
+      .map(mapDbNotif);
     const myTickets = ticketData.filter(t => t.student_id === currentStudentId);
 
     // Process tickets by priority
@@ -252,8 +378,8 @@ export function getUserNotifications(): AppNotificationItem[] {
         link: '#/student-assignments',
         time: sub.graded_at || sub.submitted_at,
         ticketCode: sub.id,
-        detailDescription: `Bài tập "${asn?.title}" đã được Giảng viên/Trợ giảng chấm điểm.\n\n📊 Điểm: ${sub.score}/${asn?.max_score || 100}đ\n💬 Lời nhận xét: "${sub.teacher_feedback || 'Đạt yêu cầu'}"`,
-        actionNote: 'Nhấn nút bên dưới để xem bài làm và nhận xét chi tiết của Giảng viên.',
+        detailDescription: `Bài tập "${asn?.title}" đã được Giáo viên/Trợ giảng chấm điểm.\n\n📊 Điểm: ${sub.score}/${asn?.max_score || 100}đ\n💬 Lời nhận xét: "${sub.teacher_feedback || 'Đạt yêu cầu'}"`,
+        actionNote: 'Nhấn nút bên dưới để xem bài làm và nhận xét chi tiết của Giáo viên.',
         isRead: readNotifIds.has(id),
       });
     });
@@ -262,7 +388,7 @@ export function getUserNotifications(): AppNotificationItem[] {
     const myEnrollments = enrollmentData.filter(e => e.student_id === currentStudentId && e.status === 'active');
     const myClassIds = new Set(myEnrollments.map(e => e.class_id));
     const submittedAsnIds = new Set(studentSubmissionData.filter(s => s.student_id === currentStudentId).map(s => s.assignment_id));
-    
+
     studentAssignmentData.filter(a => myClassIds.has(a.class_id)).forEach(asn => {
       const cls = classData.find(c => c.class_id === asn.class_id);
       if (!submittedAsnIds.has(asn.id)) {
@@ -276,7 +402,7 @@ export function getUserNotifications(): AppNotificationItem[] {
           link: '#/student-assignments',
           time: asn.created_at,
           ticketCode: asn.id,
-          detailDescription: `Giảng viên đã giao bài tập mới cho lớp ${cls?.class_name} (${cls?.class_code}).\n\n📝 Đề bài: ${asn.description}\n⏰ Hạn chót: ${formatDate(asn.deadline)}\n🎯 Thang điểm: ${asn.max_score}đ`,
+          detailDescription: `Giáo viên đã giao bài tập mới cho lớp ${cls?.class_name} (${cls?.class_code}).\n\n📝 Đề bài: ${asn.description}\n⏰ Hạn chót: ${formatDate(asn.deadline)}\n🎯 Thang điểm: ${asn.max_score}đ`,
           actionNote: 'Hãy hoàn thành và nộp bài trước hạn để duy trì điểm chuyên cần.',
           isRead: readNotifIds.has(id),
         });
@@ -302,11 +428,40 @@ export function getUserNotifications(): AppNotificationItem[] {
       });
     });
 
+    // Center/Teacher announcements matching student's scope
+    const dbAncIds = new Set(
+      dbNotificationsCache
+        .filter(n => n.recipient_id === currentStudentId && n.type === 'announcement' && n.related_id)
+        .map(n => n.related_id!)
+    );
+    announcementData.forEach(a => {
+      if (dbAncIds.has(a.announcement_id)) return;
+      const isForMe = a.scope === 'all' || (a.target_class_ids || []).some(cid => myClassIds.has(cid));
+      if (!isForMe) return;
+      const id = `notif-anc-${a.announcement_id}`;
+      const plain = stripHtmlPreview(a.content_html);
+      notifs.push({
+        id,
+        icon: icons.bell,
+        color: '#A93226',
+        title: `📢 Thông báo mới từ ${a.sender_name}`,
+        sub: plain.length > 65 ? `${plain.slice(0, 62)}...` : (plain || 'Thông báo từ trung tâm'),
+        link: '#/announcements',
+        time: a.created_at,
+        ticketCode: a.announcement_id,
+        detailDescription: `Phạm vi: ${a.scope === 'all' ? 'Toàn trung tâm' : (a.target_class_names || []).join(', ')}\n\n${plain}`,
+        actionNote: 'Bấm vào để xem toàn bộ nội dung thông báo.',
+        isRead: readNotifIds.has(id),
+      });
+    });
+
     return notifs;
   }
 
   // General Staff personas (Admin, Teacher, TA):
-  const staffNotifs: AppNotificationItem[] = [];
+  const staffNotifs: AppNotificationItem[] = dbNotificationsCache
+    .filter(n => n.recipient_id === user.staff_id)
+    .map(mapDbNotif);
 
   // 1. Pending Assignment Submissions from students needing grading
   const pendingSubmissions = studentSubmissionData.filter(s => s.status === 'submitted');
@@ -337,7 +492,7 @@ export function getUserNotifications(): AppNotificationItem[] {
       time: sub.submitted_at,
       ticketCode: sub.id,
       detailDescription: `Học viên ${student?.full_name} (${student?.student_code}) vừa tải file lên nộp bài "${asn?.title}".\n\n🏫 Lớp: ${cls?.class_name} (${cls?.class_code})\n📄 Tệp nộp: ${sub.attachment_name || 'Không có'}\n${sub.submission_link ? `🔗 Đường dẫn: ${sub.submission_link}\n` : ''}📝 Lời nhắn học viên: "${sub.submission_text || 'Em xin gửi bài làm ạ.'}"`,
-      actionNote: `Hạn chót: ${asn ? formatDate(asn.deadline) : ''} · Điểm tối đa: ${asn?.max_score || 100}đ.\nGiảng viên hãy vào mục Kiểm tra & Điểm số để chấm bài và gửi nhận xét.`,
+      actionNote: `Hạn chót: ${asn ? formatDate(asn.deadline) : ''} · Điểm tối đa: ${asn?.max_score || 100}đ.\nGiáo viên hãy vào mục Kiểm tra & Điểm số để chấm bài và gửi nhận xét.`,
       isRead: readNotifIds.has(id),
     });
   });
@@ -345,52 +500,117 @@ export function getUserNotifications(): AppNotificationItem[] {
   // 2. Pending tickets needing attention (strictly filtered per user)
   const pendingTickets = ticketData.filter(t => {
     if (user.role === 'teacher') {
-      const isAssignedToMe = t.assigned_to === user.staff_id;
-      const isMyClass = classAssignmentData.some(ca => ca.teacher_id === user.staff_id && ca.class_id === t.class_id);
-      return (isAssignedToMe || isMyClass) && (t.status === 'new' || t.status === 'in_progress' || t.status === 'escalated');
+      const myClassIds = new Set<string>();
+      classAssignmentData.filter(ca => ca.teacher_id === user.staff_id).forEach(ca => myClassIds.add(ca.class_id));
+      centerClassData.filter(c => c.teacher_id === user.staff_id).forEach(c => myClassIds.add(c.class_id));
+      if (user.staff_id === 'STF003') {
+        ['CLS_NN01', 'CLS001', 'CLS002', 'CLS004', 'CLS_IELTS_FND', 'CLS_COMM_01', 'CLS_SELF_01'].forEach(id => myClassIds.add(id));
+      } else if (user.staff_id === 'STF004') {
+        ['CLS003', 'CLS005', 'CLS_TRIAL_01', 'CLS_B1_01'].forEach(id => myClassIds.add(id));
+      }
+      const isMyClass = t.class_id && myClassIds.has(t.class_id);
+      return (t.assigned_to === user.staff_id || isMyClass) && (t.status === 'new' || t.status === 'in_progress' || t.status === 'escalated' || t.status === 'reopened');
     }
     if (user.role === 'teaching_assistant') {
-      const isAssignedToMe = t.assigned_to === user.staff_id;
-      const isMyClass = classAssignmentData.some(ca => ca.teaching_assistant_id === user.staff_id && ca.class_id === t.class_id);
-      return (isAssignedToMe || isMyClass) && (t.status === 'new' || t.status === 'in_progress' || t.status === 'escalated');
+      const myClassIds = new Set<string>();
+      classAssignmentData.filter(ca => ca.teaching_assistant_id === user.staff_id).forEach(ca => myClassIds.add(ca.class_id));
+      if (user.staff_id === 'STF005') {
+        ['CLS_NN01', 'CLS001', 'CLS004', 'CLS_IELTS_FND', 'CLS_COMM_01', 'CLS_SELF_01'].forEach(id => myClassIds.add(id));
+      } else if (user.staff_id === 'STF006') {
+        ['CLS002', 'CLS003', 'CLS005', 'CLS_TRIAL_01', 'CLS_B1_01'].forEach(id => myClassIds.add(id));
+      }
+      const isMyClass = t.class_id && myClassIds.has(t.class_id);
+      return (t.assigned_to === user.staff_id || isMyClass) && (t.status === 'new' || t.status === 'in_progress' || t.status === 'escalated' || t.status === 'reopened');
     }
     if (user.role === 'admin') {
-      return t.priority === 'urgent' || t.priority === 'high' || t.status === 'escalated' || t.status === 'new';
+      return t.priority === 'urgent' || t.priority === 'high' || t.status === 'escalated' || t.status === 'new' || t.status === 'reopened';
     }
     return false;
   });
   pendingTickets.forEach(t => {
-    const id = `staff-tk-${t.ticket_id}`;
+    const student = studentData.find(s => s.student_id === t.student_id);
+    const studentName = student?.full_name || t.student_id;
+    const msgs = messageData.filter(m => m.ticket_id === t.ticket_id);
+    const lastMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
+    const isNewStudentMsg = lastMsg ? lastMsg.sender_role === 'student' : (t.status === 'new' || t.status === 'reopened');
+
+    // Unique notification ID tied to message or status so fresh replies show up as unread
+    const id = lastMsg ? `staff-tk-${t.ticket_id}-${lastMsg.message_id}` : `staff-tk-${t.ticket_id}-${t.status}`;
+
     staffNotifs.push({
       id,
-      icon: icons.warning,
-      color: t.priority === 'urgent' || t.status === 'escalated' ? '#ef4444' : '#f59e0b',
-      title: `[${t.ticket_code}] ${t.title}`,
-      sub: `Mức độ: ${ticketPriorityLabels[t.priority]} · ${ticketStatusLabels[t.status]}`,
-      link: '#/support',
-      time: t.created_at,
+      icon: isNewStudentMsg ? icons.support : (t.priority === 'urgent' || t.status === 'escalated' ? icons.warning : icons.support),
+      color: t.priority === 'urgent' || t.status === 'escalated' ? '#ef4444' : (isNewStudentMsg ? '#8b5cf6' : '#f59e0b'),
+      title: isNewStudentMsg
+        ? `💬 Tin nhắn từ ${studentName}`
+        : `[${t.ticket_code}] ${t.title}`,
+      sub: isNewStudentMsg && lastMsg
+        ? `"${lastMsg.content.length > 55 ? lastMsg.content.substring(0, 52) + '...' : lastMsg.content}"`
+        : `Mức độ: ${ticketPriorityLabels[t.priority]} · ${ticketStatusLabels[t.status]}`,
+      link: `#/support?ticketId=${t.ticket_id}`,
+      time: lastMsg ? lastMsg.sent_at : t.created_at,
       ticketCode: t.ticket_code,
-      detailDescription: t.description,
-      actionNote: `Mức độ: ${ticketPriorityLabels[t.priority]} · Trạng thái: ${ticketStatusLabels[t.status]}`,
+      detailDescription: isNewStudentMsg && lastMsg
+        ? `Học viên ${studentName} vừa gửi tin nhắn trong yêu cầu "${t.title}":\n\n"${lastMsg.content}"`
+        : t.description,
+      actionNote: `Học viên: ${studentName} · Trạng thái: ${ticketStatusLabels[t.status]}\nBấm vào để mở trực tiếp hội thoại này và phản hồi cho học viên.`,
       isRead: readNotifIds.has(id),
     });
   });
+
+  // Center announcements for Teacher & Teaching Assistant
+  if (user.role === 'teacher' || user.role === 'teaching_assistant') {
+    const myStaffClassIds = new Set<string>();
+    classAssignmentData.forEach(ca => {
+      if (user.role === 'teacher' && ca.teacher_id === user.staff_id) myStaffClassIds.add(ca.class_id);
+      if (user.role === 'teaching_assistant' && ca.teaching_assistant_id === user.staff_id) myStaffClassIds.add(ca.class_id);
+    });
+    if (user.role === 'teacher') {
+      centerClassData.forEach(c => {
+        if (c.teacher_id === user.staff_id) myStaffClassIds.add(c.class_id);
+      });
+    }
+    const dbStaffAncIds = new Set(
+      dbNotificationsCache
+        .filter(n => n.recipient_id === user.staff_id && n.type === 'announcement' && n.related_id)
+        .map(n => n.related_id!)
+    );
+    announcementData.forEach(a => {
+      if (a.sender_id === user.staff_id || dbStaffAncIds.has(a.announcement_id)) return;
+      const isForMe = a.scope === 'all' || (a.target_class_ids || []).some(cid => myStaffClassIds.has(cid));
+      if (!isForMe) return;
+      const id = `notif-anc-${a.announcement_id}`;
+      const plain = stripHtmlPreview(a.content_html);
+      staffNotifs.push({
+        id,
+        icon: icons.bell,
+        color: '#A93226',
+        title: `📢 Thông báo mới từ ${a.sender_name}`,
+        sub: plain.length > 65 ? `${plain.slice(0, 62)}...` : (plain || 'Thông báo từ trung tâm'),
+        link: '#/announcements',
+        time: a.created_at,
+        ticketCode: a.announcement_id,
+        detailDescription: `Phạm vi: ${a.scope === 'all' ? 'Toàn trung tâm' : (a.target_class_names || []).join(', ')}\n\n${plain}`,
+        actionNote: 'Bấm vào để xem toàn bộ nội dung thông báo.',
+        isRead: readNotifIds.has(id),
+      });
+    });
+  }
 
   return staffNotifs;
 }
 
 function getNavSections(userRole?: Role): NavSection[] {
-  // Giáo viên: Quản lý giảng dạy, lớp học, học viên, lịch dạy, điểm danh, chấm bài, hỗ trợ tin nhắn và tài khoản
+  // Giáo viên: Quản lý giảng dạy, lớp học, học viên, lịch dạy, chấm bài, hỗ trợ tin nhắn và tài khoản
   if (userRole === 'teacher') {
     return [
       {
-        label: 'Giảng viên',
+        label: 'Giáo viên',
         items: [
           { id: 'dashboard', label: 'Tổng quan', icon: icons.dashboard, roles: ['teacher'] },
           { id: 'classes', label: 'Lớp học phụ trách', icon: icons.classes, roles: ['teacher'] },
           { id: 'students', label: 'Học viên của tôi', icon: icons.students, roles: ['teacher'] },
           { id: 'schedule', label: 'Lịch giảng dạy', icon: icons.calendar, roles: ['teacher'] },
-          { id: 'attendance', label: 'Điểm danh lớp', icon: icons.attendance, roles: ['teacher'] },
           { id: 'grading', label: 'Chấm bài', icon: icons.assessment, roles: ['teacher'] },
           { id: 'support', label: 'Hỗ trợ & Tin nhắn', icon: icons.support, roles: ['teacher'] },
           { id: 'account', label: 'Tài khoản', icon: icons.user, roles: ['teacher'] },
@@ -418,7 +638,7 @@ function getNavSections(userRole?: Role): NavSection[] {
     ];
   }
 
-  // Học viên: 5 mục menu dọc: Học, Bài tập, Luyện tập, Kết quả, Cá nhân
+  // Học viên: Menu học tập + Hỗ trợ
   if (userRole === 'student') {
     return [
       {
@@ -428,6 +648,7 @@ function getNavSections(userRole?: Role): NavSection[] {
           { id: 'student-assignments', label: 'Bài tập', icon: '📝', roles: ['student'] },
           { id: 'student-quizzes', label: 'Luyện tập', icon: '🎯', roles: ['student'] },
           { id: 'student-results', label: 'Kết quả', icon: '📊', roles: ['student'] },
+          { id: 'support', label: 'Hỗ trợ', icon: '💬', roles: ['student'] },
           { id: 'account', label: 'Cá nhân', icon: '👤', roles: ['student'] },
         ],
       },
@@ -535,12 +756,12 @@ function renderSidebar(): string {
         <!-- 5 mục menu dọc: Học, Bài tập, Luyện tập, Kết quả, Cá nhân -->
         <nav class="sidebar-nav" style="padding:16px 10px">
           ${sections.map(section => {
-            const visibleItems = section.items.filter(item => item.roles.includes(user.role));
-            return `
+      const visibleItems = section.items.filter(item => item.roles.includes(user.role));
+      return `
               <div class="sidebar-section">
                 ${visibleItems.map(item => {
-                  const isActive = state.currentPage === item.id || (item.id === 'student-dashboard' && (state.currentPage === 'student-join-class' || state.currentPage === 'student-class-detail'));
-                  return `
+        const isActive = state.currentPage === item.id || (item.id === 'student-dashboard' && (state.currentPage === 'student-join-class' || state.currentPage === 'student-class-detail'));
+        return `
                     <a class="sidebar-link ${isActive ? 'active' : ''}" data-nav="${item.id}" href="#/${item.id}" title="${item.label}" style="border-radius:14px;margin-bottom:6px;${isActive ? 'background:#E5DCFF;color:#6C47D9;font-weight:800' : 'color:#554F5D;font-weight:600'}">
                       <span class="link-icon-circle" style="background:${isActive ? '#D7C7FC' : '#FAF8FD'};color:#6C47D9;font-size:15px">
                         ${item.icon}
@@ -549,10 +770,10 @@ function renderSidebar(): string {
                       ${item.badge ? `<span class="link-badge" style="background:#6C47D9;color:#FFFFFF;border-radius:9999px;padding:2px 8px;font-size:11px;font-weight:800">${item.badge}</span>` : ''}
                     </a>
                   `;
-                }).join('')}
+      }).join('')}
               </div>
             `;
-          }).join('')}
+    }).join('')}
         </nav>
 
         <!-- Sidebar footer: user info -->
@@ -595,10 +816,10 @@ function renderSidebar(): string {
 
       <div class="sidebar-logo">
         <div class="logo-icon" style="width:38px;height:38px;background:#F5E6E4;border:1.5px solid #E8C9C5;border-radius:50%;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(169, 50, 38, 0.15);flex-shrink:0;overflow:hidden">
-          ${storedCenterLogo 
-            ? `<img src="${storedCenterLogo}" alt="Logo" style="max-width:85%;max-height:85%;object-fit:contain" />` 
-            : `<span style="font-size:20px">🦉</span>`
-          }
+          ${storedCenterLogo
+      ? `<img src="${storedCenterLogo}" alt="Logo" style="max-width:85%;max-height:85%;object-fit:contain" />`
+      : `<span style="font-size:20px">🦉</span>`
+    }
         </div>
         <div class="logo-text">
           <div class="logo-title" style="display:flex;align-items:center;gap:4px">
@@ -609,14 +830,14 @@ function renderSidebar(): string {
       </div>
       <nav class="sidebar-nav">
         ${sections.map(section => {
-          const visibleItems = section.items.filter(item => item.roles.includes(user.role));
-          if (visibleItems.length === 0) return '';
-          return `
+      const visibleItems = section.items.filter(item => item.roles.includes(user.role));
+      if (visibleItems.length === 0) return '';
+      return `
             <div class="sidebar-section">
               <div class="sidebar-section-label">${section.label}</div>
               ${visibleItems.map(item => {
-                const conf = navPastelConfig[item.id] || { bg: '#DDF0FB', color: '#0284c7', emoji: '✨' };
-                return `
+        const conf = navPastelConfig[item.id] || { bg: '#DDF0FB', color: '#0284c7', emoji: '✨' };
+        return `
                   <a class="sidebar-link ${state.currentPage === item.id ? 'active' : ''}" data-nav="${item.id}" href="#/${item.id}" title="${item.label}">
                     <span class="link-icon-circle" style="background:${conf.bg};color:${conf.color}">
                       ${conf.emoji || item.icon}
@@ -625,19 +846,19 @@ function renderSidebar(): string {
                     ${item.badge ? `<span class="link-badge">${item.badge}</span>` : ''}
                   </a>
                 `;
-              }).join('')}
+      }).join('')}
             </div>
           `;
-        }).join('')}
+    }).join('')}
       </nav>
       <div class="sidebar-footer">
         <div class="sidebar-user" id="sidebar-user" style="cursor:pointer" title="Xem thông tin Tài khoản">
           <div class="sidebar-user-top">
             <div class="avatar avatar-sm" style="background:#FFF8EC;border:1px solid #F5DEC2;font-size:16px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:50%">
-              ${storedUserAvatar 
-                ? `<img src="${storedUserAvatar}" alt="Avatar" style="width:100%;height:100%;border-radius:50%;object-fit:cover" />` 
-                : `<span style="font-weight:700;color:#A93226">${user.avatar_initials || '🐻'}</span>`
-              }
+              ${storedUserAvatar
+      ? `<img src="${storedUserAvatar}" alt="Avatar" style="width:100%;height:100%;border-radius:50%;object-fit:cover" />`
+      : `<span style="font-weight:700;color:#A93226">${user.avatar_initials || '🐻'}</span>`
+    }
             </div>
             <div class="sidebar-user-info">
               <div class="name" style="font-weight:700;color:#2D2824">${user.full_name}</div>
@@ -742,11 +963,11 @@ function renderHeader(pageTitle: string, breadcrumbs: { label: string; href?: st
           </svg>
         </button>
         <div class="breadcrumb">
-          ${breadcrumbs.map((b, i) => 
-            i < breadcrumbs.length - 1 
-              ? `<a href="${b.href || '#'}">${b.label}</a><span class="separator">/</span>`
-              : `<span class="current">${b.label}</span>`
-          ).join('')}
+          ${breadcrumbs.map((b, i) =>
+    i < breadcrumbs.length - 1
+      ? `<a href="${b.href || '#'}">${b.label}</a><span class="separator">/</span>`
+      : `<span class="current">${b.label}</span>`
+  ).join('')}
           ${breadcrumbs.length === 0 ? `<span class="current">${pageTitle}</span>` : ''}
         </div>
       </div>
@@ -759,7 +980,8 @@ function renderHeader(pageTitle: string, breadcrumbs: { label: string; href?: st
         </button>
         ` : ''}
 
-        <!-- Notification Bell (Strictly personalized for current logged-in user) -->
+        <!-- Notification Bell (Hidden for Admin, visible for Teachers and Teaching Assistants) -->
+        ${user.role !== 'admin' ? `
         <div style="position:relative">
           <button class="notification-btn" id="notification-btn" type="button" title="Thông báo cá nhân & công việc">
             ${icons.bell}
@@ -767,6 +989,7 @@ function renderHeader(pageTitle: string, breadcrumbs: { label: string; href?: st
           </button>
           <div id="notification-dropdown" style="display:none;position:absolute;top:calc(100% + 8px);right:0;width:380px;max-width:92vw;background:var(--bg-secondary);border:1px solid var(--border-light);border-radius:var(--radius-xl);box-shadow:0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);z-index:9999;overflow:hidden"></div>
         </div>
+        ` : ''}
 
         <!-- Quick Profile Link -->
         <a href="#/account" class="header-user-badge" title="Tài khoản cá nhân: ${user.full_name} (${roleLabels[user.role]})" style="display:flex;align-items:center;gap:8px;padding:4px 10px 4px 5px;background:#FFFFFF;border:1px solid #EAE4D8;border-radius:var(--radius-full);text-decoration:none;transition:all 0.15s ease">
@@ -1348,16 +1571,16 @@ function initGlobalEvents() {
     });
   });
 
-// === Notification Modal & Dropdown Controller ===
-function openNotificationModal(n: AppNotificationItem) {
-  document.getElementById('notif-detail-modal-backdrop')?.remove();
+  // === Notification Modal & Dropdown Controller ===
+  function openNotificationModal(n: AppNotificationItem) {
+    document.getElementById('notif-detail-modal-backdrop')?.remove();
 
-  const backdrop = document.createElement('div');
-  backdrop.className = 'modal-backdrop animate-fade-in';
-  backdrop.id = 'notif-detail-modal-backdrop';
-  backdrop.style.zIndex = '10000';
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop animate-fade-in';
+    backdrop.id = 'notif-detail-modal-backdrop';
+    backdrop.style.zIndex = '10000';
 
-  backdrop.innerHTML = `
+    backdrop.innerHTML = `
     <div class="modal animate-scale-up" style="max-width:540px;border-radius:var(--radius-xl);overflow:hidden;box-shadow:var(--shadow-xl)">
       <div class="modal-header" style="background:var(--gray-50);padding:var(--space-4) var(--space-6);border-bottom:1px solid var(--border-light);display:flex;align-items:center;justify-content:space-between">
         <div style="display:flex;align-items:center;gap:var(--space-3)">
@@ -1402,35 +1625,35 @@ function openNotificationModal(n: AppNotificationItem) {
     </div>
   `;
 
-  document.body.appendChild(backdrop);
+    document.body.appendChild(backdrop);
 
-  const closeModal = () => backdrop.remove();
-  document.getElementById('close-notif-detail-modal')?.addEventListener('click', closeModal);
-  document.getElementById('btn-modal-close')?.addEventListener('click', closeModal);
-  document.getElementById('btn-modal-go-ticket')?.addEventListener('click', closeModal);
-  backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) closeModal();
-  });
-}
+    const closeModal = () => backdrop.remove();
+    document.getElementById('close-notif-detail-modal')?.addEventListener('click', closeModal);
+    document.getElementById('btn-modal-close')?.addEventListener('click', closeModal);
+    document.getElementById('btn-modal-go-ticket')?.addEventListener('click', closeModal);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+  }
 
-function setupNotificationDropdown() {
-  const notifBtn = document.getElementById('notification-btn');
-  const dropdown = document.getElementById('notification-dropdown');
-  if (!notifBtn || !dropdown) return;
+  function setupNotificationDropdown() {
+    const notifBtn = document.getElementById('notification-btn');
+    const dropdown = document.getElementById('notification-dropdown');
+    if (!notifBtn || !dropdown) return;
 
-  const notifDropdown = dropdown;
-  let currentTab: 'all' | 'unread' = 'all';
+    const notifDropdown = dropdown;
+    let currentTab: 'all' | 'unread' = 'all';
 
-  function renderList() {
-    const state = getState();
-    const user = state.currentUser;
-    const isStudent = user?.role === 'student';
-    const notifs = getUserNotifications();
-    const unreadCount = getUnreadNotificationCount();
+    function renderList() {
+      const state = getState();
+      const user = state.currentUser;
+      const isStudent = user?.role === 'student';
+      const notifs = getUserNotifications();
+      const unreadCount = getUnreadNotificationCount();
 
-    const displayed = currentTab === 'unread' ? notifs.filter(n => !readNotifIds.has(n.id)) : notifs;
+      const displayed = currentTab === 'unread' ? notifs.filter(n => !readNotifIds.has(n.id)) : notifs;
 
-    notifDropdown.innerHTML = `
+      notifDropdown.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--gray-50);border-bottom:1px solid var(--border-light)">
         <div style="display:flex;align-items:center;gap:8px">
           <span style="font-weight:700;font-size:13px;color:var(--text-primary)">
@@ -1463,8 +1686,8 @@ function setupNotificationDropdown() {
             ${currentTab === 'unread' ? 'Bạn đã đọc hết tất cả thông báo!' : 'Chưa có thông báo nào dành cho bạn.'}
           </div>
         ` : displayed.map(n => {
-          const isUnread = !readNotifIds.has(n.id);
-          return `
+        const isUnread = !readNotifIds.has(n.id);
+        return `
             <div class="notif-item-row" data-id="${n.id}" style="display:flex;align-items:flex-start;gap:12px;padding:12px 16px;border-bottom:1px solid var(--border-light);cursor:pointer;background:${isUnread ? 'rgba(16, 185, 129, 0.05)' : '#ffffff'};transition:background 0.15s">
               <div style="width:34px;height:34px;border-radius:50%;background:${n.color}15;color:${n.color};display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px">
                 ${n.icon}
@@ -1484,7 +1707,7 @@ function setupNotificationDropdown() {
               </div>
             </div>
           `;
-        }).join('')}
+      }).join('')}
       </div>
 
       <!-- Footer -->
@@ -1495,54 +1718,58 @@ function setupNotificationDropdown() {
       </div>
     `;
 
-    // Bind tab clicks
-    notifDropdown.querySelectorAll('.notif-tab-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
+      // Bind tab clicks
+      notifDropdown.querySelectorAll('.notif-tab-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          currentTab = (btn as HTMLElement).dataset.tab as 'all' | 'unread';
+          renderList();
+        });
+      });
+
+      // Bind mark all read
+      document.getElementById('btn-mark-all-read')?.addEventListener('click', (e) => {
         e.stopPropagation();
-        currentTab = (btn as HTMLElement).dataset.tab as 'all' | 'unread';
+        markAllNotificationsAsRead();
         renderList();
       });
-    });
 
-    // Bind mark all read
-    document.getElementById('btn-mark-all-read')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      markAllNotificationsAsRead();
-      renderList();
-    });
-
-    // Bind row clicks & preview buttons
-    notifDropdown.querySelectorAll('.notif-item-row').forEach(row => {
-      row.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = (row as HTMLElement).dataset.id;
-        const n = getUserNotifications().find(item => item.id === id);
-        if (n) {
-          markNotificationAsRead(n.id);
-          notifDropdown.style.display = 'none';
-          openNotificationModal(n);
-        }
+      // Bind row clicks & preview buttons
+      notifDropdown.querySelectorAll('.notif-item-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const id = (row as HTMLElement).dataset.id;
+          const n = getUserNotifications().find(item => item.id === id);
+          if (n) {
+            markNotificationAsRead(n.id);
+            notifDropdown.style.display = 'none';
+            openNotificationModal(n);
+          }
+        });
       });
-    });
 
-    notifDropdown.querySelector('.notif-footer-link')?.addEventListener('click', () => {
-      notifDropdown.style.display = 'none';
-    });
-  }
-
-  notifBtn.onclick = (e) => {
-    e.stopPropagation();
-    if (notifDropdown.style.display === 'block') {
-      notifDropdown.style.display = 'none';
-    } else {
-      renderList();
-      notifDropdown.style.display = 'block';
+      notifDropdown.querySelector('.notif-footer-link')?.addEventListener('click', () => {
+        notifDropdown.style.display = 'none';
+      });
     }
-  };
-}
+
+    notifBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (notifDropdown.style.display === 'block') {
+        notifDropdown.style.display = 'none';
+      } else {
+        renderList();
+        notifDropdown.style.display = 'block';
+        refreshUserNotifications().then(() => {
+          if (notifDropdown.style.display === 'block') renderList();
+        });
+      }
+    };
+  }
 
   // Notifications dropdown setup
   setupNotificationDropdown();
+  refreshUserNotifications();
 
   // Close dropdowns when clicking outside
   document.addEventListener('click', (e) => {

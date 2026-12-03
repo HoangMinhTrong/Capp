@@ -36,7 +36,7 @@ export function renderStudentSchedulePage(): string {
   const myBookings = makeupBookingData.filter(b => b.student_id === student.student_id);
 
   return `
-    <div class="student-schedule-page" style="background:#FAF7F2;min-height:calc(100vh - 72px);margin:-24px;padding:28px 36px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+    <div class="student-schedule-page" style="background:#FAF7F2;min-height:calc(100vh - 72px);padding:24px 28px;box-sizing:border-box;width:100%;max-width:100%;overflow-x:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
       <!-- 1. Header Trang đồng nhất Bento Warm Minimalist -->
       <div style="margin-bottom:24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px">
         <div>

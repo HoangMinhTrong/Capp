@@ -26,7 +26,7 @@ export function renderNttToolsModal(): string {
             <div>
               <div style="display:flex;align-items:center;gap:8px">
                 <h3 style="margin:0;font-size:1.15rem;font-weight:800;color:#24201D">Class <span style="color:#EA580C">Toolkit</span></h3>
-                <span style="font-size:10.5px;padding:2px 8px;border-radius:9999px;background:#FDEEE9;color:#EA580C;font-weight:700">Giảng viên &amp; Trợ giảng</span>
+                <span style="font-size:10.5px;padding:2px 8px;border-radius:9999px;background:#FDEEE9;color:#EA580C;font-weight:700">Giáo viên &amp; Trợ giảng</span>
               </div>
               <p style="margin:0;font-size:0.8rem;color:#7A6E65">Bộ công cụ trợ giảng &amp; hoạt động tương tác trực tiếp trên lớp học</p>
             </div>

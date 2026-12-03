@@ -3,7 +3,7 @@
 // ============================================
 
 import type { Staff, Role, Campus } from './types.ts';
-import { staffData, studentData } from './data.ts';
+import { staffData, studentData, centerClassData, sessionData } from './data.ts';
 
 export interface AppState {
   currentUser: Staff | null;
@@ -15,12 +15,70 @@ export interface AppState {
 }
 
 const STATE_KEY = 'edutrack_state';
+const TEACHER_OVERRIDES_KEY = 'edutrack_teacher_overrides';
+
+function getTeacherOverrides(): Record<string, { full_name: string; avatar_initials: string }> {
+  try {
+    const raw = localStorage.getItem(TEACHER_OVERRIDES_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function applyTeacherNameOverrides(): void {
+  const overrides = getTeacherOverrides();
+  const entries = Object.entries(overrides);
+  if (entries.length === 0) return;
+
+  entries.forEach(([staffId, info]) => {
+    const st = staffData.find(s => s.staff_id === staffId);
+    if (st) {
+      st.full_name = info.full_name;
+      if (info.avatar_initials) st.avatar_initials = info.avatar_initials;
+    }
+    centerClassData.forEach(c => {
+      if (c.teacher_id === staffId) c.teacher_name = info.full_name;
+    });
+    sessionData.forEach(ses => {
+      if (ses.teacher_id === staffId) ses.teacher_name = info.full_name;
+      if (ses.substitute_teacher_id === staffId) ses.substitute_teacher_name = info.full_name;
+    });
+  });
+}
+
+export function saveTeacherNameOverride(staffId: string, fullName: string, avatarInitials?: string): void {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  const initials = avatarInitials || (parts.length >= 2 ? (parts[0][0] + parts[parts.length - 1][0]).toUpperCase() : fullName.trim().slice(0, 2).toUpperCase());
+  const overrides = getTeacherOverrides();
+  overrides[staffId] = { full_name: fullName.trim(), avatar_initials: initials };
+  try {
+    localStorage.setItem(TEACHER_OVERRIDES_KEY, JSON.stringify(overrides));
+  } catch { /* ignore */ }
+  applyTeacherNameOverrides();
+  if (state?.currentUser && state.currentUser.staff_id === staffId) {
+    setState({
+      currentUser: {
+        ...state.currentUser,
+        full_name: fullName.trim(),
+        avatar_initials: initials,
+      },
+    });
+  }
+}
 
 function loadState(): AppState {
+  applyTeacherNameOverrides();
   try {
     const saved = localStorage.getItem(STATE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
+      if (parsed.currentUser) {
+        const synced = staffData.find(s => s.staff_id === parsed.currentUser.staff_id);
+        if (synced && parsed.currentUser.role !== 'student') {
+          parsed.currentUser = { ...parsed.currentUser, full_name: synced.full_name, avatar_initials: synced.avatar_initials };
+        }
+      }
       // Auto-migrate deleted staff (TEA_NN or STF007)
       if (parsed.currentUser && (parsed.currentUser.staff_id === 'TEA_NN' || parsed.currentUser.staff_id === 'STF007')) {
         const replacement = staffData.find(s => s.staff_id === (parsed.currentUser.role === 'teacher' ? 'STF003' : 'STF005'));
@@ -78,11 +136,11 @@ export function loginWithCredentials(identifier: string, password: string): { su
   if (q === 'admin' || q === 'admin@edutrack.vn' || q === 'admin@edu.vn' || q === 'quantri' || q === 'root') {
     targetStaffId = 'STF001'; // Nguyễn Văn An - Admin hệ thống
   } else if (q === 'cuong' || q === 'leminhcuong' || q === 'cuong.le@edu.vn') {
-    targetStaffId = 'STF003'; // Lê Minh Cường - Giảng viên
+    targetStaffId = 'STF003'; // Lê Minh Cường - Giáo viên
   } else if (q === 'dung' || q === 'phamthidung' || q === 'dung.pham@edu.vn') {
-    targetStaffId = 'STF004'; // Phạm Thị Dung - Giảng viên
+    targetStaffId = 'STF004'; // Phạm Thị Dung - Giáo viên
   } else if (q === 'teacher' || q === 'giangvien' || q === 'gv' || q === 'teacher@edutrack.vn') {
-    targetStaffId = 'STF003'; // Mặc định Lê Minh Cường - Giảng viên
+    targetStaffId = 'STF003'; // Mặc định Lê Minh Cường - Giáo viên
   } else if (q === 'em' || q === 'hoangvanem' || q === 'em.hoang@edu.vn') {
     targetStaffId = 'STF005'; // Hoàng Văn Em - Trợ giảng
   } else if (q === 'phuong' || q === 'vothiphuong' || q === 'phuong.vo@edu.vn') {

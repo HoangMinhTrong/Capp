@@ -8,7 +8,8 @@ import { studentMonitoringData, centerClassData, classAssignmentData, messageDat
 import { getState } from '../state.ts';
 import { showToast, formatDateTime } from '../utils.ts';
 import { getOrCreateTicketForStudent, getStudentMessages } from './support.ts';
-import type { SupportTicket, SupportMessage } from '../types.ts';
+import { replyTicketApi } from '../api.ts';
+import type { SupportTicket, SupportMessage, StudentMonitoringItem } from '../types.ts';
 
 function escapeHtml(text: string): string {
   if (!text) return '';
@@ -20,10 +21,8 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#039;');
 }
 
-type StudentsTab = 'list' | 'leaderboard';
 type AlertStatusFilter = 'all' | 'priority' | 'watch' | 'normal';
 
-let activeTab: StudentsTab = 'list';
 let activeAlertFilter: AlertStatusFilter = 'all';
 let filterNameQuery: string = '';
 let filterClassId: string = 'all';
@@ -32,14 +31,23 @@ let showArchivedStudents: boolean = false;
 let sortAscending: boolean = true;
 let expandedStudentIds: Set<string> = new Set(['SV_NN']); // Default expand first student
 
-export function renderStudentsPage(): string {
+function normalizeSearchText(str: string): string {
+  return (str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .trim();
+}
+
+function getStudentsPageFilteredData() {
   const state = getState();
   const user = state.currentUser;
   const isTeacher = user?.role === 'teacher';
   const isTA = user?.role === 'teaching_assistant';
+  const isAdmin = user?.role === 'admin';
   const staffId = user?.staff_id;
 
-  // 1. Determine assigned classes for Teacher or Teaching Assistant (Strict RBAC)
   const assignedClassIds = new Set<string>();
   if (isTeacher && staffId) {
     centerClassData.forEach(c => {
@@ -49,50 +57,31 @@ export function renderStudentsPage(): string {
       if (ca.teacher_id === staffId) assignedClassIds.add(ca.class_id);
     });
     if (staffId === 'STF003') {
-      assignedClassIds.add('CLS_NN01');
-      assignedClassIds.add('CLS_IELTS_FND');
-      assignedClassIds.add('CLS_COMM_01');
-      assignedClassIds.add('CLS_SELF_01');
+      ['CLS_NN01', 'CLS001', 'CLS002', 'CLS004', 'CLS_IELTS_FND', 'CLS_COMM_01', 'CLS_SELF_01'].forEach(id => assignedClassIds.add(id));
     } else if (staffId === 'STF004') {
-      assignedClassIds.add('CLS_TRIAL_01');
-      assignedClassIds.add('CLS_B1_01');
-      assignedClassIds.add('CLS003');
-      assignedClassIds.add('CLS005');
+      ['CLS_TRIAL_01', 'CLS_B1_01', 'CLS003', 'CLS005'].forEach(id => assignedClassIds.add(id));
     }
   } else if (isTA && staffId) {
     classAssignmentData.forEach(ca => {
       if (ca.teaching_assistant_id === staffId) assignedClassIds.add(ca.class_id);
     });
     if (staffId === 'STF005') {
-      assignedClassIds.add('CLS_IELTS_FND');
-      assignedClassIds.add('CLS_COMM_01');
-      assignedClassIds.add('CLS_SELF_01');
-      assignedClassIds.add('CLS_NN01');
-      assignedClassIds.add('CLS001');
-      assignedClassIds.add('CLS004');
+      ['CLS_IELTS_FND', 'CLS_COMM_01', 'CLS_SELF_01', 'CLS_NN01', 'CLS001', 'CLS004'].forEach(id => assignedClassIds.add(id));
     } else if (staffId === 'STF006') {
-      assignedClassIds.add('CLS_TRIAL_01');
-      assignedClassIds.add('CLS_B1_01');
-      assignedClassIds.add('CLS002');
-      assignedClassIds.add('CLS003');
-      assignedClassIds.add('CLS005');
+      ['CLS_TRIAL_01', 'CLS_B1_01', 'CLS002', 'CLS003', 'CLS005'].forEach(id => assignedClassIds.add(id));
     }
   }
 
-  // 2. Filter base students strictly scoped to assigned classes
   const baseStudents = (isTeacher || isTA)
     ? studentMonitoringData.filter(s => assignedClassIds.has(s.class_id))
     : studentMonitoringData;
 
-  // 3. Compute 4 KPIs
   const activeCount = baseStudents.length;
   const priorityCount = baseStudents.filter(s => s.alert_level === 'priority').length;
   const watchCount = baseStudents.filter(s => s.alert_level === 'watch').length;
   const normalCount = baseStudents.filter(s => s.alert_level === 'normal').length;
-  const totalWeeklyXp = baseStudents.reduce((acc, curr) => acc + (curr.gamification?.xp_this_week || 0), 0);
 
-  // 4. Apply filters to table list
-  let displayStudents = baseStudents.filter(s => {
+  const displayStudents = baseStudents.filter(s => {
     if (activeAlertFilter !== 'all' && s.alert_level !== activeAlertFilter) {
       return false;
     }
@@ -104,15 +93,20 @@ export function renderStudentsPage(): string {
       if (cls?.course_name !== filterCourseId) return false;
     }
     if (filterNameQuery.trim()) {
-      const q = filterNameQuery.toLowerCase().trim();
-      const matchName = s.full_name.toLowerCase().includes(q);
-      const matchCode = (s.student_code || '').toLowerCase().includes(q);
-      if (!matchName && !matchCode) return false;
+      const qRaw = filterNameQuery.toLowerCase().trim();
+      const qNorm = normalizeSearchText(filterNameQuery);
+      const nameRaw = s.full_name.toLowerCase();
+      const nameNorm = normalizeSearchText(s.full_name);
+      const codeRaw = (s.student_code || '').toLowerCase();
+      const emailRaw = (s.email || '').toLowerCase();
+      const matchName = nameRaw.includes(qRaw) || nameNorm.includes(qNorm);
+      const matchCode = codeRaw.includes(qRaw) || normalizeSearchText(codeRaw).includes(qNorm);
+      const matchEmail = emailRaw.includes(qRaw);
+      if (!matchName && !matchCode && !matchEmail) return false;
     }
     return true;
   });
 
-  // Sort by alert level or status
   displayStudents.sort((a, b) => {
     const alertOrder: Record<string, number> = { priority: 1, watch: 2, normal: 3 };
     const valA = alertOrder[a.alert_level] || 9;
@@ -120,101 +114,101 @@ export function renderStudentsPage(): string {
     return sortAscending ? valA - valB : valB - valA;
   });
 
-  // Extract unique courses and classes for dropdowns
   const availableClasses = isTeacher
     ? centerClassData.filter(c => assignedClassIds.has(c.class_id))
     : centerClassData;
 
   const uniqueCourses = Array.from(new Set(availableClasses.map(c => c.course_name).filter(Boolean)));
 
-  // Weekly Leaderboard sorted by xp_this_week descending
-  const leaderboardStudents = [...baseStudents].sort((a, b) => {
-    return (b.gamification?.xp_this_week || 0) - (a.gamification?.xp_this_week || 0);
-  });
+  return {
+    isAdmin,
+    isTeacher,
+    isTA,
+    activeCount,
+    priorityCount,
+    watchCount,
+    normalCount,
+    displayStudents,
+    availableClasses,
+    uniqueCourses,
+  };
+}
+
+export function renderStudentsPage(): string {
+  const {
+    isAdmin,
+    isTeacher,
+    isTA,
+    activeCount,
+    priorityCount,
+    watchCount,
+    normalCount,
+    displayStudents,
+    availableClasses,
+    uniqueCourses,
+  } = getStudentsPageFilteredData();
 
   return `
     <div class="students-page" style="background:#FAF7F2;min-height:100vh;padding:28px 36px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
       
       <!-- 1. Header Trang -->
-      <div style="margin-bottom:20px">
+      <div style="margin-bottom:24px">
         <h1 style="font-size:28px;font-weight:800;color:#2D2824;margin:0 0 6px 0;letter-spacing:-0.02em">Học viên</h1>
         <div style="font-size:13.5px;color:#7F7A72;font-weight:500">
           ${(isTeacher || isTA) 
-            ? 'Tất cả học viên trong các lớp bạn phụ trách — điểm trung bình, level, XP và tình hình học.' 
-            : 'Tất cả học viên trong các lớp của trung tâm — điểm trung bình, level, XP và tình hình học.'}
+            ? 'Tất cả học viên trong các lớp bạn phụ trách — điểm trung bình và tình hình học tập.' 
+            : 'Tất cả học viên trong các lớp của trung tâm — điểm trung bình và tình hình học tập.'}
         </div>
       </div>
 
-      <!-- 2. 2 Tab Điều Hướng (Danh sách & Bảng xếp hạng) -->
-      <div style="display:flex;align-items:center;gap:28px;border-bottom:1.5px solid #EAE4D8;margin-bottom:24px">
-        <button 
-          id="btn-tab-students-list" 
-          type="button" 
-          class="students-nav-tab ${activeTab === 'list' ? 'active' : ''}"
-          style="
-            background:none;
-            border:none;
-            padding:12px 4px 14px 4px;
-            font-size:15px;
-            font-weight:800;
-            color:${activeTab === 'list' ? '#A93226' : '#7F7A72'};
-            border-bottom:${activeTab === 'list' ? '3px solid #A93226' : '3px solid transparent'};
-            cursor:pointer;
-            transition:all 0.15s ease;
-          "
+      <!-- ================= DANH SÁCH HỌC VIÊN ================= -->
+      
+      <!-- 3 Thẻ KPI Nằm Ngang (Chỉ hiển thị cho Giáo viên / Trợ giảng, phân quyền Admin đã xóa theo yêu cầu) -->
+      ${!isAdmin ? `
+      <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:16px;margin-bottom:24px">
+        <!-- Thẻ 1: Đang học -->
+        <div 
+          class="student-kpi-card" 
+          data-kpi-action="all"
+          title="Bấm để xem tất cả học viên đang học"
+          style="background:#FFFFFF;border:${activeAlertFilter === 'all' ? '2px solid #2D2824' : '1px solid #EAE4D8'};border-radius:18px;padding:20px 24px;cursor:pointer;transition:all 0.15s ease;box-shadow:0 1px 3px rgba(0,0,0,0.02)"
         >
-          Danh sách
-        </button>
-
-        <button 
-          id="btn-tab-students-leaderboard" 
-          type="button" 
-          class="students-nav-tab ${activeTab === 'leaderboard' ? 'active' : ''}"
-          style="
-            background:none;
-            border:none;
-            padding:12px 4px 14px 4px;
-            font-size:15px;
-            font-weight:800;
-            color:${activeTab === 'leaderboard' ? '#A93226' : '#7F7A72'};
-            border-bottom:${activeTab === 'leaderboard' ? '3px solid #A93226' : '3px solid transparent'};
-            cursor:pointer;
-            transition:all 0.15s ease;
-          "
-        >
-          Bảng xếp hạng
-        </button>
-      </div>
-
-      ${activeTab === 'list' ? `
-        <!-- ================= TAB 1: DANH SÁCH HỌC VIÊN ================= -->
-        
-        <!-- 4 Thẻ KPI Nằm Ngang -->
-        <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:16px;margin-bottom:24px">
-          <!-- Thẻ 1: Đang học -->
-          <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 24px;box-shadow:0 1px 3px rgba(0,0,0,0.02)">
-            <div style="font-size:32px;font-weight:800;color:#2D2824;line-height:1;margin-bottom:8px">${activeCount}</div>
-            <div style="font-size:13.5px;font-weight:600;color:#7F7A72">Đang học</div>
-          </div>
-
-          <!-- Thẻ 2: Nguy cơ -->
-          <div style="background:#F9EBEA;border:1px solid #F5D6D4;border-radius:18px;padding:20px 24px;box-shadow:0 1px 3px rgba(146,43,33,0.04)">
-            <div style="font-size:32px;font-weight:800;color:#922B21;line-height:1;margin-bottom:8px">${priorityCount}</div>
-            <div style="font-size:13.5px;font-weight:700;color:#922B21">Nguy cơ</div>
-          </div>
-
-          <!-- Thẻ 3: Chú ý -->
-          <div style="background:#F9F3D9;border:1px solid #F3E8B9;border-radius:18px;padding:20px 24px;box-shadow:0 1px 3px rgba(183,149,11,0.04)">
-            <div style="font-size:32px;font-weight:800;color:#AF601A;line-height:1;margin-bottom:8px">${watchCount}</div>
-            <div style="font-size:13.5px;font-weight:700;color:#AF601A">Chú ý</div>
-          </div>
-
-          <!-- Thẻ 4: XP tuần -->
-          <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 24px;box-shadow:0 1px 3px rgba(0,0,0,0.02)">
-            <div style="font-size:32px;font-weight:800;color:#15803D;line-height:1;margin-bottom:8px">${totalWeeklyXp}</div>
-            <div style="font-size:13.5px;font-weight:700;color:#15803D">XP tuần</div>
+          <div style="font-size:32px;font-weight:800;color:#2D2824;line-height:1;margin-bottom:8px">${activeCount}</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:13.5px;font-weight:600;color:#7F7A72">
+            <span>Đang học</span>
+            <span style="font-size:14px">›</span>
           </div>
         </div>
+
+        <!-- Thẻ 2: Nguy cơ -->
+        <div 
+          class="student-kpi-card" 
+          data-kpi-action="priority"
+          title="Bấm để lọc học viên Nguy cơ"
+          style="background:#F9EBEA;border:${activeAlertFilter === 'priority' ? '2px solid #922B21' : '1px solid #F5D6D4'};border-radius:18px;padding:20px 24px;cursor:pointer;transition:all 0.15s ease;box-shadow:0 1px 3px rgba(146,43,33,0.04)"
+        >
+          <div style="font-size:32px;font-weight:800;color:#922B21;line-height:1;margin-bottom:8px">${priorityCount}</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:13.5px;font-weight:700;color:#922B21">
+            <span>Nguy cơ</span>
+            <span style="font-size:14px">›</span>
+          </div>
+        </div>
+
+        <!-- Thẻ 3: Chú ý -->
+        <div 
+          class="student-kpi-card" 
+          data-kpi-action="watch"
+          title="Bấm để lọc học viên Chú ý"
+          style="background:#F9F3D9;border:${activeAlertFilter === 'watch' ? '2px solid #AF601A' : '1px solid #F3E8B9'};border-radius:18px;padding:20px 24px;cursor:pointer;transition:all 0.15s ease;box-shadow:0 1px 3px rgba(183,149,11,0.04)"
+        >
+          <div style="font-size:32px;font-weight:800;color:#AF601A;line-height:1;margin-bottom:8px">${watchCount}</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:13.5px;font-weight:700;color:#AF601A">
+            <span>Chú ý</span>
+            <span style="font-size:14px">›</span>
+          </div>
+        </div>
+      </div>
+      ` : ''}
 
         <!-- Thanh Bộ Lọc -->
         <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:18px 22px;margin-bottom:24px;box-shadow:0 1px 3px rgba(0,0,0,0.02)">
@@ -360,7 +354,19 @@ export function renderStudentsPage(): string {
         </div>
 
         <!-- Bảng Danh Sách Học Viên 8 Cột -->
-        <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:20px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,0.02);margin-bottom:24px">
+        <div id="students-table-wrapper" style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:20px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,0.02);margin-bottom:24px">
+          ${renderStudentsTableInner(displayStudents, activeCount)}
+        </div>
+
+      <!-- Hộp thoại Chat với học viên (Student Chat Modal) -->
+      <div id="student-chat-modal-container"></div>
+
+    </div>
+  `;
+}
+
+function renderStudentsTableInner(displayStudents: StudentMonitoringItem[], activeCount: number): string {
+  return `
           <table style="width:100%;border-collapse:collapse;font-size:13.5px;color:#2D2824;text-align:left">
             <thead>
               <tr style="background:#FCFAF7;border-bottom:1.5px solid #EAE4D8;font-size:12px;font-weight:800;color:#7F7A72;text-transform:uppercase;letter-spacing:0.03em">
@@ -368,9 +374,6 @@ export function renderStudentsPage(): string {
                 <th style="padding:16px 16px">Lớp</th>
                 <th style="padding:16px 14px">Điểm TB</th>
                 <th style="padding:16px 14px">Trình độ</th>
-                <th style="padding:16px 14px">Level</th>
-                <th style="padding:16px 14px">XP tổng</th>
-                <th style="padding:16px 14px">XP tuần</th>
                 <th id="th-sort-status" style="padding:16px 20px;cursor:pointer;user-select:none" title="Nhấp để đảo chiều sắp xếp">
                   Tình hình ${sortAscending ? '↑' : '↓'}
                 </th>
@@ -379,7 +382,7 @@ export function renderStudentsPage(): string {
             <tbody>
               ${displayStudents.length === 0 ? `
                 <tr>
-                  <td colspan="8" style="padding:48px 20px;text-align:center;color:#7F7A72">
+                  <td colspan="5" style="padding:48px 20px;text-align:center;color:#7F7A72">
                     <div style="font-size:36px;margin-bottom:10px">🔍</div>
                     <div style="font-size:15px;font-weight:700;color:#2D2824;margin-bottom:4px">Không tìm thấy học viên nào phù hợp</div>
                     <div style="font-size:12.5px;color:#A8A29A">Vui lòng thay đổi từ khóa tìm kiếm hoặc bỏ bớt các bộ lọc.</div>
@@ -436,22 +439,7 @@ export function renderStudentsPage(): string {
                       </span>
                     </td>
 
-                    <!-- 5. Level -->
-                    <td style="padding:14px 14px;font-size:13px;font-weight:700;color:#7C3AED">
-                      ${st.gamification?.level || 'Lv 1'} ${st.gamification?.badge || '🥚'}
-                    </td>
-
-                    <!-- 6. XP tổng -->
-                    <td style="padding:14px 14px;font-size:13px;font-weight:700;color:#7F7A72">
-                      ${st.gamification?.xp_total || 0} XP
-                    </td>
-
-                    <!-- 7. XP tuần -->
-                    <td style="padding:14px 14px;font-size:13.5px;font-weight:800;color:#15803D">
-                      +${st.gamification?.xp_this_week || 0} XP
-                    </td>
-
-                    <!-- 8. Tình hình -->
+                    <!-- 5. Tình hình -->
                     <td style="padding:14px 20px">
                       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
                         <span style="border-radius:30px;padding:4px 12px;font-size:12px;font-weight:700;${badgeStyle}">
@@ -482,7 +470,7 @@ export function renderStudentsPage(): string {
                   <!-- Hàng mở rộng chi tiết -->
                   ${isExpanded ? `
                     <tr style="background:#FDFBF7;border-bottom:1px solid #EAE4D8">
-                      <td colspan="8" style="padding:10px 20px 20px 20px">
+                      <td colspan="5" style="padding:10px 20px 20px 20px">
                         <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:14px;padding:16px 20px">
                           
                           <!-- Dòng lý do cần chú ý -->
@@ -545,114 +533,27 @@ export function renderStudentsPage(): string {
 
           <!-- Chân bảng: Đang xem 1-N trong N học viên -->
           <div style="padding:14px 20px;background:#FCFAF7;border-top:1px solid #EAE4D8;font-size:12.5px;color:#7F7A72;display:flex;align-items:center;justify-content:space-between">
-            <div>Đang xem 1–${displayStudents.length} trong ${activeCount} học viên</div>
+            <div>Đang xem ${displayStudents.length > 0 ? `1–${displayStudents.length}` : '0'} trong ${activeCount} học viên</div>
             <div style="font-size:12px;color:#A8A29A">Nhấp vào từng hàng để mở rộng/thu gọn thông tin chi tiết</div>
           </div>
-        </div>
-
-      ` : `
-        <!-- ================= TAB 2: BẢNG XẾP HẠNG ================= -->
-        <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:20px;padding:26px 30px;box-shadow:0 1px 4px rgba(0,0,0,0.02)">
-          
-          <!-- Header Thẻ Bảng Xếp Hạng -->
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;border-bottom:1px solid #F2ECE1;padding-bottom:16px">
-            <div style="display:flex;align-items:center;gap:8px">
-              <span style="font-size:22px">🏆</span>
-              <span style="font-size:18px;font-weight:800;color:#2D2824">Bảng xếp hạng · EduTrack English</span>
-              <span style="font-size:13px;color:#A8A29A" title="Bảng xếp hạng tổng hợp dựa trên XP hoàn thành bài tập, flashcard và chuỗi học tập trong tuần">ⓘ</span>
-            </div>
-
-            <div style="display:flex;align-items:center;gap:14px">
-              <div style="font-size:13px;font-weight:700;color:#D97706;background:#FEF3C7;padding:6px 14px;border-radius:20px;border:1px solid #FDE68A">
-                ⏱ còn 2 ngày 11 giờ
-              </div>
-              <button 
-                id="btn-refresh-leaderboard" 
-                type="button" 
-                style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:10px;padding:6px 14px;font-size:13px;font-weight:700;color:#2D2824;cursor:pointer;display:inline-flex;align-items:center;gap:6px"
-              >
-                <span>↻</span>
-                <span>Cập nhật</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Nội Dung Bảng Xếp Hạng -->
-          ${leaderboardStudents.every(s => (s.gamification?.xp_this_week || 0) === 0) ? `
-            <div style="text-align:center;padding:48px 20px;color:#7F7A72">
-              <div style="font-size:48px;margin-bottom:12px">🏅</div>
-              <div style="font-size:16px;font-weight:700;color:#2D2824;margin-bottom:4px">Chưa có XP tuần này — luyện tập để dẫn đầu!</div>
-              <div style="font-size:13px;color:#A8A29A">Học viên tích lũy XP khi hoàn thành bài tập, làm quiz và ôn từ vựng.</div>
-            </div>
-          ` : `
-            <div style="display:flex;flex-direction:column;gap:12px">
-              ${leaderboardStudents.map((st, idx) => {
-                const medals = ['🥇', '🥈', '🥉'];
-                const rankBadge = idx < 3 ? medals[idx] : `#${idx + 1}`;
-                const weeklyXp = st.gamification?.xp_this_week || 0;
-
-                return `
-                  <div 
-                    style="
-                      display:flex;
-                      align-items:center;
-                      justify-content:space-between;
-                      background:${idx === 0 ? '#FEFCE8' : '#FAF7F2'};
-                      border:1px solid ${idx === 0 ? '#FEF08A' : '#EAE4D8'};
-                      border-radius:16px;
-                      padding:16px 20px;
-                    "
-                  >
-                    <!-- Thứ hạng & Học viên -->
-                    <div style="display:flex;align-items:center;gap:16px">
-                      <div style="font-size:22px;font-weight:900;width:34px;text-align:center">${rankBadge}</div>
-                      <div style="width:40px;height:40px;border-radius:50%;background:#F5E6E4;border:1.5px solid #E8C9C5;display:flex;align-items:center;justify-content:center;font-weight:800;color:#A93226;font-size:14px">
-                        ${st.avatar_initials}
-                      </div>
-                      <div>
-                        <div style="font-size:15px;font-weight:800;color:#2D2824">${st.full_name}</div>
-                        <div style="font-size:12px;color:#7F7A72">${st.class_name} · ${st.cefr_level || 'IELTS Foundation'}</div>
-                      </div>
-                    </div>
-
-                    <!-- Chuỗi & XP tuần -->
-                    <div style="display:flex;align-items:center;gap:24px">
-                      <div style="font-size:13px;color:#D97706;font-weight:700">
-                        🔥 ${st.streak_days} ngày liền
-                      </div>
-                      <div style="font-size:16px;font-weight:900;color:#15803D">
-                        +${weeklyXp} XP
-                      </div>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          `}
-
-        </div>
-      `}
-
-      <!-- Hộp thoại Chat với học viên (Student Chat Modal) -->
-      <div id="student-chat-modal-container"></div>
-
-    </div>
   `;
 }
 
 export function initStudentsPage(): void {
-  // 1. Tab switching
-  document.getElementById('btn-tab-students-list')?.addEventListener('click', () => {
-    activeTab = 'list';
-    reRender();
+  // 1. Clickable KPI Cards (Đang học, Nguy cơ, Chú ý)
+  document.querySelectorAll<HTMLElement>('.student-kpi-card').forEach(card => {
+    card.addEventListener('click', () => {
+      const action = card.dataset.kpiAction;
+      if (action === 'all') {
+        activeAlertFilter = 'all';
+      } else if (action === 'priority' || action === 'watch') {
+        activeAlertFilter = activeAlertFilter === action ? 'all' : action;
+      }
+      reRender();
+    });
   });
 
-  document.getElementById('btn-tab-students-leaderboard')?.addEventListener('click', () => {
-    activeTab = 'leaderboard';
-    reRender();
-  });
-
-  // 2. Alert Status Filter Pills
+  // 2b. Alert Status Filter Pills
   document.querySelectorAll<HTMLButtonElement>('.btn-status-filter-pill').forEach(btn => {
     btn.addEventListener('click', () => {
       const f = btn.dataset.filter as AlertStatusFilter;
@@ -663,15 +564,18 @@ export function initStudentsPage(): void {
     });
   });
 
-  // 3. Search input
+  // 3. Search input (cập nhật trực tiếp vùng bảng, không reRender toàn trang để giữ nguyên focus khi gõ liên tục)
   const searchInput = document.getElementById('input-students-search') as HTMLInputElement | null;
   searchInput?.addEventListener('input', () => {
     filterNameQuery = searchInput.value;
-    setTimeout(() => {
-      if (filterNameQuery === searchInput.value) {
-        reRender();
-      }
-    }, 250);
+    const wrapper = document.getElementById('students-table-wrapper');
+    if (wrapper) {
+      const { displayStudents, activeCount } = getStudentsPageFilteredData();
+      wrapper.innerHTML = renderStudentsTableInner(displayStudents, activeCount);
+      bindStudentsTableEvents();
+    } else {
+      reRender();
+    }
   });
 
   // 4. Class filter
@@ -695,6 +599,10 @@ export function initStudentsPage(): void {
     showToast(showArchivedStudents ? 'Đang hiển thị cả học viên đã kết thúc khóa' : 'Đang ẩn học viên lưu trữ', 'info');
   });
 
+  bindStudentsTableEvents();
+}
+
+function bindStudentsTableEvents(): void {
   // 7. Sort by status
   document.getElementById('th-sort-status')?.addEventListener('click', () => {
     sortAscending = !sortAscending;
@@ -734,11 +642,7 @@ export function initStudentsPage(): void {
     });
   });
 
-  // 10. Refresh leaderboard
-  document.getElementById('btn-refresh-leaderboard')?.addEventListener('click', () => {
-    showToast('Đã cập nhật Bảng xếp hạng XP tuần mới nhất!', 'success');
-    reRender();
-  });
+
 
   // 11. Mở ngay box chat trực tiếp với học viên (Hiển thị đầy đủ lịch sử chat)
   document.querySelectorAll<HTMLElement>('.btn-open-student-chat').forEach(btn => {
@@ -991,6 +895,16 @@ function bindStudentChatModalEvents(_studentId: string, studentName: string, tic
     };
 
     messageData.push(newMsg);
+    replyTicketApi(ticket.ticket_id, {
+      sender_id: newMsg.sender_id,
+      sender_name: newMsg.sender_name,
+      sender_role: newMsg.sender_role,
+      content: newMsg.content,
+      is_internal_note: isInternal,
+      student_id: ticket.student_id,
+      class_id: ticket.class_id,
+      title: ticket.title,
+    }).catch(() => { });
     if (ticket.status === 'new' || ticket.status === 'waiting_student') {
       ticket.status = 'in_progress';
     }

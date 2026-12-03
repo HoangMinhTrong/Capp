@@ -17,7 +17,7 @@ const actionBadgeStyles: Record<string, { bg: string; border: string; color: str
 // Badge configurations for user roles
 const roleBadgeStyles: Record<string, { bg: string; border: string; color: string; label: string }> = {
   admin: { bg: '#FFF8D9', border: '#F9E9A8', color: '#854D0E', label: 'Quản trị viên' },
-  teacher: { bg: '#F0F9FF', border: '#BAE6FD', color: '#0284C7', label: 'Giảng viên' },
+  teacher: { bg: '#F0F9FF', border: '#BAE6FD', color: '#0284C7', label: 'Giáo viên' },
   teaching_assistant: { bg: '#ECFDF5', border: '#A7F3D0', color: '#059669', label: 'Trợ giảng' },
   student: { bg: '#FAF5FF', border: '#E9D5FF', color: '#7C3AED', label: 'Học viên' },
 };

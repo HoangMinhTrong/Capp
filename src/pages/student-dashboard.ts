@@ -4,8 +4,9 @@
 // ============================================
 
 import { getState } from '../state.ts';
-import { studentData, enrollmentData, classData } from '../data.ts';
+import { studentData, enrollmentData, classData, centerClassData, syncStudentEnrollmentsFromDb } from '../data.ts';
 import { showToast } from '../utils.ts';
+import { fetchStudentDetailApi } from '../api.ts';
 
 // Check-in streak state
 let isCheckedInToday = false;
@@ -16,11 +17,41 @@ export function renderStudentDashboardPage(): string {
   const studentId = state.currentStudentView || state.currentUser?.staff_id || 'SV_NN';
   const student = studentData.find(s => s.student_id === studentId) || studentData[0];
 
-  // Enrolled class
+  // All enrolled classes for this student
   const myEnrollments = enrollmentData.filter(e => e.student_id === student.student_id && e.status === 'active');
-  const myClass = (myEnrollments.length > 0 
-    ? classData.find(c => c.class_id === myEnrollments[0].class_id) 
-    : null) || classData.find(c => c.class_id === 'CLS_NN01') || classData[0];
+  const seenIds = new Set<string>();
+  const myClasses = myEnrollments
+    .map(e => {
+      const fromClass = classData.find(c => c.class_id === e.class_id);
+      if (fromClass) return fromClass;
+      const fromCenter = centerClassData.find(c => c.class_id === e.class_id);
+      if (!fromCenter) return undefined;
+      return {
+        class_id: fromCenter.class_id,
+        class_code: fromCenter.class_code,
+        class_name: fromCenter.class_name,
+        course_name: fromCenter.course_name,
+        schedule: fromCenter.schedule,
+        campus: 'CS1' as const,
+        status: fromCenter.status,
+        start_date: fromCenter.start_date,
+        end_date: '2027-03-31',
+        total_sessions: fromCenter.total_sessions || 24,
+        completed_sessions: fromCenter.completed_sessions || 0,
+        max_students: fromCenter.max_students || 20,
+        current_students: fromCenter.current_students || 1,
+        author_name: fromCenter.teacher_name || 'GV. EduTrack',
+      };
+    })
+    .filter((c): c is NonNullable<typeof c> => {
+      if (!c || seenIds.has(c.class_id)) return false;
+      seenIds.add(c.class_id);
+      return true;
+    });
+  if (myClasses.length === 0) {
+    const fallback = classData.find(c => c.class_id === 'CLS_NN01') || classData[0];
+    if (fallback) myClasses.push(fallback);
+  }
 
   // Vocabulary health status
   const vocabReviewed = parseInt(localStorage.getItem(`edutrack_vocab_count_${student.student_id}`) || '0', 10);
@@ -131,40 +162,13 @@ export function renderStudentDashboardPage(): string {
 
         </div>
 
-        <!-- ================= KHỐI 4: THẺ "🏆 BXH toàn trung tâm" ================= -->
-        <div class="card-gamified card-global-leaderboard" style="background:#FFFFFF;border:1.5px solid #E8E2F8;border-radius:24px;padding:22px 24px;box-shadow:0 4px 18px rgba(108,71,217,0.04)">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-            <div style="display:flex;align-items:center;gap:8px">
-              <span style="font-size:20px">🏆</span>
-              <span style="font-size:16px;font-weight:800;color:#2D2824">BXH toàn trung tâm</span>
-            </div>
-            <!-- Góc trên phải ghi "EduTrack English · 1 HV" -->
-            <div style="font-size:12px;font-weight:700;color:#8E8897">
-              EduTrack English · 1 HV
-            </div>
-          </div>
-
-          <!-- Nội dung -->
-          <div style="font-size:14px;color:#554F5D;font-weight:500;margin-bottom:14px">
-            Chưa có XP tuần này — luyện tập để dẫn đầu!
-          </div>
-
-          <!-- Góc dưới phải có liên kết "Xem tất cả →" -->
-          <div style="display:flex;justify-content:flex-end">
-            <a href="#/student-class-detail" style="font-size:13px;font-weight:800;color:#6C47D9;text-decoration:none;display:inline-flex;align-items:center;gap:4px">
-              <span>Xem tất cả</span>
-              <span>→</span>
-            </a>
-          </div>
-        </div>
-
         <!-- ================= KHỐI 5: MỤC "LỚP CỦA TÔI" ================= -->
         <div class="section-my-classes">
           
           <!-- Hàng tiêu đề nhỏ: Chữ in hoa "LỚP CỦA TÔI" bên trái; nút chữ màu tím "+ Vào lớp" bên phải -->
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
             <div style="font-size:12.5px;font-weight:800;color:#736B7C;letter-spacing:0.06em;text-transform:uppercase">
-              LỚP CỦA TÔI
+              LỚP CỦA TÔI (${myClasses.length})
             </div>
             <a 
               href="#/student-join-class" 
@@ -176,81 +180,83 @@ export function renderStudentDashboardPage(): string {
             </a>
           </div>
 
-          <!-- Thẻ lớp học của học viên -->
-          <div class="card-gamified class-card-main" style="background:#FFFFFF;border:1.5px solid #E8E2F8;border-radius:24px;padding:24px;box-shadow:0 4px 18px rgba(108,71,217,0.04)">
-            
-            <!-- Hàng tên lớp + icon "ⓘ" + liên kết tím đậm "Vào học →" -->
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px">
-              <div>
-                <h3 style="font-size:18px;font-weight:800;color:#2D2824;margin:0 0 6px 0;letter-spacing:-0.01em">
-                  ${myClass.class_name}
-                </h3>
-                <div style="font-size:12.5px;color:#736B7C;font-weight:500">
-                  Lịch: ${myClass.schedule} · Cơ sở: ${myClass.campus} · ${myClass.author_name || 'GV. Lê Minh Cường'}
-                </div>
-              </div>
+          <!-- Danh sách tất cả lớp học của học viên -->
+          <div style="display:flex;flex-direction:column;gap:14px">
+            ${myClasses.map((myClass, idx) => `
+              <div class="card-gamified class-card-main" style="background:#FFFFFF;border:1.5px solid #E8E2F8;border-radius:24px;padding:24px;box-shadow:0 4px 18px rgba(108,71,217,0.04)">
+                <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:${idx === 0 ? '10px' : '0'}">
+                  <div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+                      <h3 style="font-size:18px;font-weight:800;color:#2D2824;margin:0;letter-spacing:-0.01em">
+                        ${myClass.class_name}
+                      </h3>
+                      <span style="font-size:11px;font-weight:700;background:#F3EFFF;color:#6C47D9;padding:2px 8px;border-radius:9999px">${myClass.class_code}</span>
+                    </div>
+                    <div style="font-size:12.5px;color:#736B7C;font-weight:500">
+                      Lịch: ${myClass.schedule} · Cơ sở: ${myClass.campus} · ${myClass.author_name || 'GV. EduTrack'}
+                    </div>
+                  </div>
 
-              <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
-                <!-- Icon "ⓘ" (bấm xem nội quy lớp) -->
-                <button 
-                  type="button" 
-                  id="btn-rules-modal-trigger"
-                  style="width:34px;height:34px;border-radius:50%;background:#F3EFFF;border:1px solid #E0D4FC;display:inline-flex;align-items:center;justify-content:center;color:#6C47D9;font-size:15px;font-weight:800;cursor:pointer" 
-                  title="Xem nội quy lớp"
-                >
-                  ⓘ
-                </button>
-
-                <!-- Liên kết tím đậm "Vào học →" (bấm mở Màn hình 4: Chi tiết bài học) -->
-                <a 
-                  href="#/student-class-detail" 
-                  style="background:#6C47D9;color:#FFFFFF;border-radius:9999px;padding:8px 18px;font-size:13px;font-weight:800;text-decoration:none;display:inline-flex;align-items:center;gap:4px;box-shadow:0 3px 10px rgba(108,71,217,0.25)"
-                >
-                  <span>Vào học</span>
-                  <span>→</span>
-                </a>
-              </div>
-            </div>
-
-            <!-- Khu vực "🏆 BXH lớp" kèm nút "Xem tất cả →" -->
-            <div style="border-top:1px dashed #E8E2F8;margin-top:18px;padding-top:16px">
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-                <div style="font-size:13.5px;font-weight:800;color:#2D2824;display:flex;align-items:center;gap:6px">
-                  <span>🏆</span>
-                  <span>BXH lớp</span>
-                </div>
-                <a href="#/student-class-detail" style="font-size:12.5px;font-weight:700;color:#6C47D9;text-decoration:none">
-                  Xem tất cả →
-                </a>
-              </div>
-
-              <!-- Top 3 members preview -->
-              <div style="display:flex;gap:10px">
-                <div style="flex:1;background:#F8F6FF;border:1px solid #E8E2F8;border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:8px">
-                  <span style="font-size:14px">🥇</span>
-                  <div style="overflow:hidden">
-                    <div style="font-size:12px;font-weight:800;color:#2D2824;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${student.full_name}</div>
-                    <div style="font-size:11px;color:#6C47D9;font-weight:700">30 XP</div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+                    ${idx === 0 ? `
+                      <button 
+                        type="button" 
+                        id="btn-rules-modal-trigger"
+                        style="width:34px;height:34px;border-radius:50%;background:#F3EFFF;border:1px solid #E0D4FC;display:inline-flex;align-items:center;justify-content:center;color:#6C47D9;font-size:15px;font-weight:800;cursor:pointer" 
+                        title="Xem nội quy lớp"
+                      >
+                        ⓘ
+                      </button>
+                    ` : ''}
+                    <a 
+                      href="#/student-class-detail?classId=${encodeURIComponent(myClass.class_id)}" 
+                      style="background:#6C47D9;color:#FFFFFF;border-radius:9999px;padding:8px 18px;font-size:13px;font-weight:800;text-decoration:none;display:inline-flex;align-items:center;gap:4px;box-shadow:0 3px 10px rgba(108,71,217,0.25)"
+                    >
+                      <span>Vào học</span>
+                      <span>→</span>
+                    </a>
                   </div>
                 </div>
-                <div style="flex:1;background:#FFFFFF;border:1px solid #E8E2F8;border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:8px">
-                  <span style="font-size:14px">🥈</span>
-                  <div style="overflow:hidden">
-                    <div style="font-size:12px;font-weight:700;color:#2D2824;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Trần Thu Hà</div>
-                    <div style="font-size:11px;color:#736B7C;font-weight:600">25 XP</div>
+
+                ${idx === 0 ? `
+                  <div style="border-top:1px dashed #E8E2F8;margin-top:18px;padding-top:16px">
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+                      <div style="font-size:13.5px;font-weight:800;color:#2D2824;display:flex;align-items:center;gap:6px">
+                        <span>🏆</span>
+                        <span>Chuyên cần lớp</span>
+                      </div>
+                      <a href="#/student-class-detail?classId=${encodeURIComponent(myClass.class_id)}" style="font-size:12.5px;font-weight:700;color:#6C47D9;text-decoration:none">
+                        Xem tất cả →
+                      </a>
+                    </div>
+
+                    <div style="display:flex;gap:10px">
+                      <div style="flex:1;background:#F8F6FF;border:1px solid #E8E2F8;border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:8px">
+                        <span style="font-size:14px">🥇</span>
+                        <div style="overflow:hidden">
+                          <div style="font-size:12px;font-weight:800;color:#2D2824;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${student.full_name}</div>
+                          <div style="font-size:11px;color:#6C47D9;font-weight:700">5 ngày chuỗi</div>
+                        </div>
+                      </div>
+                      <div style="flex:1;background:#FFFFFF;border:1px solid #E8E2F8;border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:8px">
+                        <span style="font-size:14px">🥈</span>
+                        <div style="overflow:hidden">
+                          <div style="font-size:12px;font-weight:700;color:#2D2824;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Trần Thu Hà</div>
+                          <div style="font-size:11px;color:#736B7C;font-weight:600">4 ngày chuỗi</div>
+                        </div>
+                      </div>
+                      <div style="flex:1;background:#FFFFFF;border:1px solid #E8E2F8;border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:8px">
+                        <span style="font-size:14px">🥉</span>
+                        <div style="overflow:hidden">
+                          <div style="font-size:12px;font-weight:700;color:#2D2824;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Hoàng Minh</div>
+                          <div style="font-size:11px;color:#736B7C;font-weight:600">3 ngày chuỗi</div>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                </div>
-                <div style="flex:1;background:#FFFFFF;border:1px solid #E8E2F8;border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:8px">
-                  <span style="font-size:14px">🥉</span>
-                  <div style="overflow:hidden">
-                    <div style="font-size:12px;font-weight:700;color:#2D2824;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Hoàng Minh</div>
-                    <div style="font-size:11px;color:#736B7C;font-weight:600">15 XP</div>
-                  </div>
-                </div>
+                ` : ''}
               </div>
-
-            </div>
-
+            `).join('')}
           </div>
 
         </div>
@@ -264,7 +270,7 @@ export function renderStudentDashboardPage(): string {
       <div style="width:100%;max-width:500px;background:#FFFFFF;border-radius:24px;border:1.5px solid #E8E2F8;overflow:hidden;box-shadow:0 20px 40px rgba(108,71,217,0.15)">
         <div style="background:#F3EFFF;padding:18px 22px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #E8E2F8">
           <h3 style="font-size:16px;font-weight:800;color:#2D2824;margin:0">
-            ⓘ Nội quy lớp ${myClass.class_name}
+            ⓘ Nội quy lớp ${myClasses[0]?.class_name || ''}
           </h3>
           <button id="btn-close-dash-rules" type="button" style="background:#FFFFFF;border:1px solid #E0D4FC;width:30px;height:30px;border-radius:50%;color:#6C47D9;font-size:15px;font-weight:700;cursor:pointer">✕</button>
         </div>
@@ -282,6 +288,19 @@ export function renderStudentDashboardPage(): string {
 }
 
 export function initStudentDashboardPage(): void {
+  const state = getState();
+  const studentId = state.currentStudentView || state.currentUser?.staff_id || 'SV_NN';
+  fetchStudentDetailApi(studentId).then(detail => {
+    const dbClasses = detail?.enrolled_classes || detail?.classes || [];
+    if (syncStudentEnrollmentsFromDb(studentId, dbClasses)) {
+      const container = document.getElementById('page-content');
+      if (container && window.location.hash.startsWith('#/student-dashboard')) {
+        container.innerHTML = renderStudentDashboardPage();
+        initStudentDashboardPage();
+      }
+    }
+  }).catch(() => {});
+
   // Streak check-in
   const btnCheckin = document.getElementById('btn-egg-checkin');
   if (btnCheckin) {
@@ -291,7 +310,7 @@ export function initStudentDashboardPage(): void {
         streakDays += 1;
         btnCheckin.style.background = '#10B981';
         btnCheckin.innerHTML = `<span>✓</span><span>Đã giữ chuỗi</span>`;
-        showToast(`🎉 Chúc mừng! Bạn đã giữ chuỗi học tập ${streakDays} ngày liên tiếp (+10 XP, +5 Thóc)!`, 'success');
+        showToast(`🎉 Chúc mừng! Bạn đã giữ chuỗi học tập ${streakDays} ngày liên tiếp (+5 Thóc)!`, 'success');
       } else {
         showToast(`Bạn đã hoàn thành mục tiêu giữ chuỗi hôm nay rồi! Hãy quay lại vào ngày mai nhé.`, 'info');
       }

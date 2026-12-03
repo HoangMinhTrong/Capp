@@ -102,7 +102,7 @@ export async function createClassApi(data: {
   total_sessions?: number;
   max_students?: number;
 }) {
-  return apiFetch<{ message: string; class_id: string }>('/classes', {
+  return apiFetch<{ message: string; class_id: string; class_code?: string }>('/classes', {
     method: 'POST',
     body: JSON.stringify(data),
   });
@@ -194,12 +194,17 @@ export async function fetchTicketMessagesApi(ticketId: string) {
 }
 
 export async function createTicketApi(data: {
+  ticket_id?: string;
   student_id: string;
   class_id?: string;
   category: string;
   title: string;
   description: string;
   priority: 'low' | 'medium' | 'high';
+  assigned_to?: string;
+  sender_id?: string;
+  sender_name?: string;
+  sender_role?: string;
 }) {
   return apiFetch<{ message: string; ticket_id: string; ticket_code: string }>('/tickets', {
     method: 'POST',
@@ -213,6 +218,9 @@ export async function replyTicketApi(ticketId: string, data: {
   sender_role: string;
   content: string;
   is_internal_note?: boolean;
+  student_id?: string;
+  class_id?: string;
+  title?: string;
 }) {
   return apiFetch<{ message: string; message_id: string }>(`/tickets/${ticketId}/reply`, {
     method: 'POST',
@@ -459,10 +467,11 @@ export async function submitGradeApi(submissionId: string, data: {
   teacher_id: string;
   role: string;
   score: number;
+  completion_level: 'Chưa đạt' | 'Đạt' | 'Tốt' | 'Xuất sắc';
   teacher_feedback: string;
   xp_awarded?: number;
 }) {
-  return apiFetch<{ message: string; submission_id: string; score: number; teacher_feedback: string; xp_awarded: number }>(
+  return apiFetch<{ message: string; submission_id: string; score: number; completion_level: string; teacher_feedback: string; xp_awarded: number }>(
     `/grading/submissions/${submissionId}/grade`,
     {
       method: 'POST',
@@ -471,12 +480,160 @@ export async function submitGradeApi(submissionId: string, data: {
   );
 }
 
+export async function fetchStudentSubmissionsApi(studentId: string) {
+  return apiFetch<any[]>(`/students/${encodeURIComponent(studentId)}/submissions`);
+}
+
 export async function fetchTeacherStudentsApi(params?: { role?: string; teacher_id?: string }) {
   const query = new URLSearchParams();
   if (params?.role) query.append('role', params.role);
   if (params?.teacher_id) query.append('teacher_id', params.teacher_id);
   const qs = query.toString();
   return apiFetch<any[]>(`/teacher/students${qs ? `?${qs}` : ''}`);
+}
+
+// === Personalized Self-Study Practice & Competency APIs ===
+export async function fetchPracticeLessonsApi(skill?: string) {
+  const qs = skill && skill !== 'all' ? `?skill=${encodeURIComponent(skill)}` : '';
+  return apiFetch<any[]>(`/practice/lessons${qs}`);
+}
+
+export async function fetchStudentCompetencyApi(studentId: string) {
+  return apiFetch<any>(`/practice/competency/${encodeURIComponent(studentId)}`);
+}
+
+export async function fetchStudentPracticeHubApi(studentId: string) {
+  return apiFetch<any>(`/practice/hub/${encodeURIComponent(studentId)}`);
+}
+
+export async function submitPracticeAttemptApi(data: {
+  student_id: string;
+  lesson_id: string;
+  assignment_id?: string | null;
+  skill: 'Listening' | 'Speaking' | 'Reading' | 'Writing';
+  mode: 'self_study' | 'assigned';
+  score: number;
+  max_score?: number;
+  duration_seconds?: number;
+  answers_json?: string;
+  common_errors?: string;
+}) {
+  return apiFetch<any>('/practice/attempts', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function createPersonalizedAssignmentApi(data: {
+  student_id: string;
+  lesson_id: string;
+  class_id?: string;
+  assigned_by_id: string;
+  assigned_by_name: string;
+  assigned_by_role: string;
+  skill: 'Listening' | 'Speaking' | 'Reading' | 'Writing';
+  reason_note: string;
+  due_date: string;
+}) {
+  return apiFetch<any>('/practice/assignments', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function createSkillAssessmentApi(data: {
+  student_id: string;
+  skill: 'Listening' | 'Speaking' | 'Reading' | 'Writing';
+  teacher_id: string;
+  teacher_name: string;
+  teacher_role: string;
+  comment: string;
+  confirmed_weak: boolean;
+}) {
+  return apiFetch<any>('/practice/assessments', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function submitAttemptFeedbackApi(attemptId: string, data: {
+  teacher_id: string;
+  teacher_name: string;
+  teacher_role: string;
+  feedback: string;
+}) {
+  return apiFetch<any>(`/practice/attempts/${encodeURIComponent(attemptId)}/feedback`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function fetchNotificationsApi(userId: string) {
+  return apiFetch<any[]>(`/notifications/${encodeURIComponent(userId)}`);
+}
+
+export async function markNotificationReadApi(notifId: string) {
+  return apiFetch<any>(`/notifications/${encodeURIComponent(notifId)}/read`, {
+    method: 'POST',
+  });
+}
+
+export async function markAllNotificationsReadApi(userId: string) {
+  return apiFetch<any>(`/notifications/read-all/${encodeURIComponent(userId)}`, {
+    method: 'POST',
+  });
+}
+
+export async function createClassInvitationApi(data: {
+  class_id: string;
+  class_code: string;
+  class_name: string;
+  course_name?: string;
+  student_id: string;
+  invited_by_id: string;
+  invited_by_name: string;
+}) {
+  return apiFetch<any>('/class-invitations', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function fetchStudentInvitationsApi(studentId: string) {
+  return apiFetch<any[]>(`/students/${encodeURIComponent(studentId)}/invitations`);
+}
+
+export async function respondClassInvitationApi(invitationId: string, data: {
+  student_id: string;
+  action: 'accept' | 'decline';
+}) {
+  return apiFetch<any>(`/class-invitations/${encodeURIComponent(invitationId)}/respond`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function fetchTeacherInviteByTokenApi(token: string) {
+  return apiFetch<any>(`/teachers/invite-by-token/${encodeURIComponent(token)}`);
+}
+
+export async function acceptTeacherInviteApi(data: {
+  token: string;
+  full_name?: string;
+  password?: string;
+  login_method: 'email' | 'google';
+}) {
+  return apiFetch<any>('/teachers/accept-invite', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateTeacherNameApi(teacherId: string, fullName: string) {
+  return apiFetch<any>(`/teachers/${encodeURIComponent(teacherId)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ full_name: fullName }),
+  });
 }
 
 

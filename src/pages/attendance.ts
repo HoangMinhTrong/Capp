@@ -266,7 +266,7 @@ export function renderAttendancePage(): string {
           </h1>
           <div style="font-size:14px;color:#7F7A72;font-weight:500">
             ${isTeacher 
-              ? `Theo dõi chuyên cần &amp; Điểm danh các lớp phụ trách giảng dạy · Giảng viên: <strong style="color:#2D2824">${user?.full_name}</strong>`
+              ? `Theo dõi chuyên cần &amp; Điểm danh các lớp phụ trách giảng dạy · Giáo viên: <strong style="color:#2D2824">${user?.full_name}</strong>`
               : isTA
               ? `Hỗ trợ điểm danh &amp; Nhắc nhở chuyên cần các lớp phụ trách · Trợ giảng: <strong style="color:#2D2824">${user?.full_name}</strong>`
               : 'Theo dõi và quản lý chuyên cần học viên toàn hệ thống trung tâm'
@@ -286,7 +286,7 @@ export function renderAttendancePage(): string {
       <!-- 2. Hàng 4 Thẻ KPI Bento (1 hàng × 4 cột) -->
       <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:16px;margin-bottom:24px">
         <div style="background:#FDF6F5;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;position:relative;overflow:hidden;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
-          <div style="font-size:32px;font-weight:900;color:#A93226;line-height:1;margin-bottom:8px">
+          <div id="att-kpi-total" style="font-size:32px;font-weight:900;color:#A93226;line-height:1;margin-bottom:8px">
             ${kpis.totalSessions.toLocaleString()}
           </div>
           <div style="font-size:13px;font-weight:700;color:#7F7A72">Tổng lượt điểm danh</div>
@@ -294,21 +294,21 @@ export function renderAttendancePage(): string {
         </div>
 
         <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
-          <div style="font-size:32px;font-weight:900;color:#166534;line-height:1;margin-bottom:8px">
+          <div id="att-kpi-rate" style="font-size:32px;font-weight:900;color:#166534;line-height:1;margin-bottom:8px">
             ${kpis.attendanceRate}%
           </div>
           <div style="font-size:13px;font-weight:700;color:#7F7A72">Tỷ lệ có mặt</div>
         </div>
 
         <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
-          <div style="font-size:32px;font-weight:900;color:#D97706;line-height:1;margin-bottom:8px">
+          <div id="att-kpi-late" style="font-size:32px;font-weight:900;color:#D97706;line-height:1;margin-bottom:8px">
             ${kpis.lateCount}
           </div>
           <div style="font-size:13px;font-weight:700;color:#7F7A72">Đi muộn</div>
         </div>
 
         <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
-          <div style="font-size:32px;font-weight:900;color:#DC2626;line-height:1;margin-bottom:8px">
+          <div id="att-kpi-absent" style="font-size:32px;font-weight:900;color:#DC2626;line-height:1;margin-bottom:8px">
             ${kpis.absentCount}
           </div>
           <div style="font-size:13px;font-weight:700;color:#7F7A72">Vắng mặt</div>
@@ -416,6 +416,16 @@ export function initAttendancePage(): void {
     if (summaryEl) {
       summaryEl.innerHTML = classId ? renderClassSummarySection(classId) : '';
     }
+    const campusValue = getState().selectedCampus || 'all';
+    const nextKpis = computeGlobalKPIs(campusValue);
+    const totalEl = document.getElementById('att-kpi-total');
+    const rateEl = document.getElementById('att-kpi-rate');
+    const lateEl = document.getElementById('att-kpi-late');
+    const absentEl = document.getElementById('att-kpi-absent');
+    if (totalEl) totalEl.textContent = nextKpis.totalSessions.toLocaleString();
+    if (rateEl) rateEl.textContent = `${nextKpis.attendanceRate}%`;
+    if (lateEl) lateEl.textContent = String(nextKpis.lateCount);
+    if (absentEl) absentEl.textContent = String(nextKpis.absentCount);
   }
 
   function populateSessions() {

@@ -65,7 +65,6 @@ export function renderAccountPage(): string {
   // Student specific stats
   const studentStreak = localStorage.getItem(`edutrack_streak_${user.staff_id}`) || '1';
   const studentThoc = localStorage.getItem(`edutrack_thoc_${user.staff_id}`) || '120';
-  const studentXp = localStorage.getItem(`edutrack_xp_${user.staff_id}`) || '450';
 
   // If Student: Render Gamified Purple Theme (#F8F6FF, #E8E2F8, #6C47D9)
   if (isStudent) {
@@ -157,13 +156,13 @@ export function renderAccountPage(): string {
               </div>
             </div>
 
-            <!-- KHỐI HUY HIỆU & CHỈ SỐ HỌC TẬP (GAMIFICATION) -->
+            <!-- KHỐI CHỈ SỐ HỌC TẬP -->
             <div style="background:#FFFFFF;border:1.5px solid #E8E2F8;border-radius:24px;padding:26px 28px;box-shadow:0 4px 18px rgba(108,71,217,0.04)">
               <div style="font-size:11px;font-weight:800;color:#6C47D9;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:16px">
-                CHỈ SỐ THÀNH TÍCH GAMIFIED
+                CHỈ SỐ THÀNH TÍCH HỌC TẬP
               </div>
 
-              <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:12px">
+              <div style="display:grid;grid-template-columns:repeat(2, 1fr);gap:12px">
                 <div style="background:#F8F6FF;border:1.5px solid #E8E2F8;border-radius:16px;padding:14px;text-align:center">
                   <div style="font-size:22px;margin-bottom:4px">🔥</div>
                   <div style="font-size:18px;font-weight:900;color:#6C47D9">${studentStreak}</div>
@@ -174,12 +173,6 @@ export function renderAccountPage(): string {
                   <div style="font-size:22px;margin-bottom:4px">🌾</div>
                   <div style="font-size:18px;font-weight:900;color:#6C47D9">${studentThoc}</div>
                   <div style="font-size:11px;font-weight:700;color:#736B7C">Thóc vàng</div>
-                </div>
-
-                <div style="background:#F8F6FF;border:1.5px solid #E8E2F8;border-radius:16px;padding:14px;text-align:center">
-                  <div style="font-size:22px;margin-bottom:4px">⭐</div>
-                  <div style="font-size:18px;font-weight:900;color:#6C47D9">${studentXp}</div>
-                  <div style="font-size:11px;font-weight:700;color:#736B7C">Kinh nghiệm XP</div>
                 </div>
               </div>
             </div>

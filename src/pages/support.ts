@@ -3,10 +3,14 @@
 // Warm Minimalist Design System & Messenger-Style Layout
 // ============================================
 
-import type { SupportTicket, SupportMessage, TicketCategory } from '../types.ts';
-import { ticketData, messageData, studentData, classData, centerClassData, classAssignmentData, enrollmentData } from '../data.ts';
+import type { SupportTicket, SupportMessage, TicketCategory, Role, Staff } from '../types.ts';
+import { ticketData, messageData, studentData, staffData, classData, centerClassData, classAssignmentData, enrollmentData } from '../data.ts';
 import { getState } from '../state.ts';
 import { formatDateTime, formatTimeAgo, roleLabels, showToast } from '../utils.ts';
+import { fetchTicketsApi, fetchTicketMessagesApi, createTicketApi, replyTicketApi } from '../api.ts';
+
+let isSyncingTicketsFromApi = false;
+let supportPollTimer: number | null = null;
 
 // State for Support & Messenger filters
 let activeStatusFilter: string = 'all'; // 'all', 'new', 'in_progress', 'resolved'
@@ -15,6 +19,8 @@ let selectedStudentFilter: string = 'all'; // student_id or 'all'
 let selectedClassFilter: string = 'all'; // class_id or 'all'
 let searchKeyword: string = '';
 let activeTicketId: string | null = null;
+let lastUserRole: string | null = null;
+let lastUserId: string | null = null;
 
 function getStudentName(studentId: string): string {
   return studentData.find(s => s.student_id === studentId)?.full_name ?? studentId;
@@ -30,6 +36,120 @@ function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/);
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function getStaffInfo(staffId?: string): { name: string; roleLabel: string; role: Role; initials: string } {
+  const staff = staffData.find(s => s.staff_id === staffId);
+  if (!staff) return { name: 'Thầy Cô phụ trách', roleLabel: 'Giáo viên', role: 'teacher', initials: 'GV' };
+  const roleLabel = staff.role === 'teaching_assistant' ? 'Trợ giảng' : staff.role === 'teacher' ? 'Giáo viên' : 'Quản lý';
+  return {
+    name: staff.full_name,
+    roleLabel,
+    role: staff.role,
+    initials: staff.avatar_initials || getInitials(staff.full_name)
+  };
+}
+
+function getClassStaff(classId: string): { teacher: Staff; ta: Staff } {
+  const ca = classAssignmentData.find(c => c.class_id === classId);
+  const teacherId = ca?.teacher_id || centerClassData.find(c => c.class_id === classId)?.teacher_id || (classId.includes('003') || classId.includes('005') ? 'STF004' : 'STF003');
+  const taId = ca?.teaching_assistant_id || (teacherId === 'STF004' ? 'STF006' : 'STF005');
+  const teacher = staffData.find(s => s.staff_id === teacherId) || staffData.find(s => s.staff_id === 'STF003')!;
+  const ta = staffData.find(s => s.staff_id === taId) || staffData.find(s => s.staff_id === 'STF005')!;
+  return { teacher, ta };
+}
+
+function getAllClasses(): Array<{ class_id: string; class_name: string }> {
+  const map = new Map<string, string>();
+  // Include both classData and centerClassData without duplicates
+  classData.forEach(c => map.set(c.class_id, c.class_name));
+  centerClassData.forEach(c => {
+    if (!map.has(c.class_id)) {
+      map.set(c.class_id, c.class_name);
+    }
+  });
+  return Array.from(map.entries()).map(([class_id, class_name]) => ({ class_id, class_name }));
+}
+
+export function getStaffAssignedClassIds(user: Staff | null): Set<string> {
+  const myClassIds = new Set<string>();
+  if (!user) return myClassIds;
+
+  const staffId = user.staff_id;
+  const isTeacher = user.role === 'teacher';
+  const isTA = user.role === 'teaching_assistant';
+
+  if (isTeacher) {
+    centerClassData.forEach(c => {
+      if (c.teacher_id === staffId) myClassIds.add(c.class_id);
+    });
+    classAssignmentData.forEach(ca => {
+      if (ca.teacher_id === staffId) myClassIds.add(ca.class_id);
+    });
+    classData.forEach(c => {
+      if (c.author_name?.includes(user?.full_name || '') || (staffId === 'STF003' && c.author_name?.includes('Cường'))) {
+        myClassIds.add(c.class_id);
+      }
+    });
+    if (staffId === 'STF003') {
+      ['CLS_NN01', 'CLS001', 'CLS002', 'CLS004', 'CLS_IELTS_FND', 'CLS_COMM_01', 'CLS_SELF_01'].forEach(id => myClassIds.add(id));
+    } else if (staffId === 'STF004') {
+      ['CLS003', 'CLS005', 'CLS_TRIAL_01', 'CLS_B1_01'].forEach(id => myClassIds.add(id));
+    }
+  } else if (isTA) {
+    classAssignmentData.forEach(ca => {
+      if (ca.teaching_assistant_id === staffId) myClassIds.add(ca.class_id);
+    });
+    if (staffId === 'STF005') {
+      ['CLS_NN01', 'CLS001', 'CLS004', 'CLS_IELTS_FND', 'CLS_COMM_01', 'CLS_SELF_01'].forEach(id => myClassIds.add(id));
+    } else if (staffId === 'STF006') {
+      ['CLS002', 'CLS003', 'CLS005', 'CLS_TRIAL_01', 'CLS_B1_01'].forEach(id => myClassIds.add(id));
+    }
+  }
+
+  return myClassIds;
+}
+
+export function getBaseTicketsForStaff(user: Staff | null): SupportTicket[] {
+  if (!user) return [...ticketData];
+  const isTeacher = user.role === 'teacher';
+  const isTA = user.role === 'teaching_assistant';
+  if (!isTeacher && !isTA) return [...ticketData];
+
+  const myClassIds = getStaffAssignedClassIds(user);
+
+  return ticketData.filter(t => {
+    if (t.assigned_to === user.staff_id) return true;
+    if ((t as any).teacher_id === user.staff_id || (t as any).teaching_assistant_id === user.staff_id) return true;
+    if (t.class_id && myClassIds.has(t.class_id)) return true;
+    return false;
+  });
+}
+
+function getAvailableClasses(user: Staff | null, currentStudentId: string | null): Array<{ class_id: string; class_name: string }> {
+  const allClasses = getAllClasses();
+  if (!user) return allClasses;
+
+  if (user.role === 'student') {
+    const sId = currentStudentId || user.staff_id;
+    const enrolledClassIds = new Set<string>();
+    enrollmentData.filter(e => e.student_id === sId).forEach(e => enrolledClassIds.add(e.class_id));
+    ticketData.filter(t => t.student_id === sId).forEach(t => enrolledClassIds.add(t.class_id));
+
+    let studentClasses = allClasses.filter(c => enrolledClassIds.has(c.class_id));
+    // Fallback: If student is not yet enrolled in any specific class, return all classes so they can still request support
+    if (studentClasses.length === 0) {
+      studentClasses = allClasses;
+    }
+    return studentClasses;
+  }
+
+  if (user.role === 'teacher' || user.role === 'teaching_assistant') {
+    const myClassIds = getStaffAssignedClassIds(user);
+    return allClasses.filter(c => myClassIds.has(c.class_id));
+  }
+
+  return allClasses;
 }
 
 function escapeHtml(text: string): string {
@@ -52,13 +172,34 @@ const categoryConfig: { key: string; label: string; icon: string; match: (t: Sup
 ];
 
 export function getOrCreateTicketForStudent(studentId: string, studentName?: string, classId?: string): SupportTicket {
-  let ticket = ticketData.find(t => t.student_id === studentId);
+  const state = getState();
+  const user = state.currentUser;
+  const isTeacher = user?.role === 'teacher';
+  const isTA = user?.role === 'teaching_assistant';
+  const staffClassIds = (isTeacher || isTA) ? getStaffAssignedClassIds(user) : null;
+
+  let ticket: SupportTicket | undefined;
+  if (staffClassIds && staffClassIds.size > 0) {
+    ticket = ticketData.find(t => t.student_id === studentId && staffClassIds.has(t.class_id));
+  } else {
+    ticket = ticketData.find(t => t.student_id === studentId);
+  }
+
   if (!ticket) {
     const newId = `TK${String(ticketData.length + 1).padStart(3, '0')}`;
     const code = `SUP-2026-${String(ticketData.length + 1).padStart(3, '0')}`;
-    const state = getState();
     const teacherId = state.currentUser?.staff_id || 'STF003';
-    const cId = classId || 'CLS_NN01';
+
+    let cId = classId;
+    if (!cId) {
+      if (staffClassIds && staffClassIds.size > 0) {
+        const studentEnrollment = enrollmentData.find(e => e.student_id === studentId && staffClassIds.has(e.class_id));
+        cId = studentEnrollment?.class_id || Array.from(staffClassIds)[0] || 'CLS_NN01';
+      } else {
+        const studentEnrollment = enrollmentData.find(e => e.student_id === studentId);
+        cId = studentEnrollment?.class_id || 'CLS_NN01';
+      }
+    }
     const sName = studentName || studentData.find(s => s.student_id === studentId)?.full_name || 'Học viên';
 
     ticket = {
@@ -80,24 +221,252 @@ export function getOrCreateTicketForStudent(studentId: string, studentName?: str
     ticketData.unshift(ticket);
 
     // Initial welcoming message from Teacher
-    messageData.push({
+    const welcomeContent = `Chào em ${sName}! Thầy/Cô mở kênh tin nhắn này để trao đổi và hỗ trợ em trong quá trình học tập. Em có câu hỏi hoặc cần giải đáp bài học thì nhắn cho Thầy/Cô tại đây nhé!`;
+    const initMsg: SupportMessage = {
       message_id: `MSG${String(messageData.length + 1).padStart(3, '0')}`,
       ticket_id: newId,
       sender_id: teacherId,
       sender_name: state.currentUser?.full_name || 'Lê Minh Cường',
       sender_role: state.currentUser?.role || 'teacher',
-      content: `Chào em ${sName}! Thầy/Cô mở kênh tin nhắn này để trao đổi và hỗ trợ em trong quá trình học tập. Em có câu hỏi hoặc cần giải đáp bài học thì nhắn cho Thầy/Cô tại đây nhé!`,
+      content: welcomeContent,
       sent_at: new Date().toISOString(),
       is_internal_note: false,
-    });
+    };
+    messageData.push(initMsg);
+
+    createTicketApi({
+      ticket_id: newId,
+      student_id: studentId,
+      class_id: ticket.class_id,
+      category: 'lesson',
+      title: ticket.title,
+      description: welcomeContent,
+      priority: 'medium',
+      assigned_to: teacherId,
+      sender_id: initMsg.sender_id,
+      sender_name: initMsg.sender_name,
+      sender_role: initMsg.sender_role,
+    }).then(apiRes => {
+      if (apiRes?.ticket_id && apiRes.ticket_id !== ticket!.ticket_id) {
+        ticket!.ticket_id = apiRes.ticket_id;
+        ticket!.ticket_code = apiRes.ticket_code || ticket!.ticket_code;
+        initMsg.ticket_id = apiRes.ticket_id;
+      }
+    }).catch(() => { });
   }
   return ticket;
 }
 
 export function getStudentMessages(studentId: string): SupportMessage[] {
-  const studentTickets = ticketData.filter(t => t.student_id === studentId);
+  const state = getState();
+  const user = state.currentUser;
+  const isTeacher = user?.role === 'teacher';
+  const isTA = user?.role === 'teaching_assistant';
+  let studentTickets = ticketData.filter(t => t.student_id === studentId);
+  if (isTeacher || isTA) {
+    const myClassIds = getStaffAssignedClassIds(user);
+    studentTickets = studentTickets.filter(t => t.class_id && myClassIds.has(t.class_id));
+  }
   const ticketIds = new Set(studentTickets.map(t => t.ticket_id));
   return messageData.filter(m => ticketIds.has(m.ticket_id));
+}
+
+// ============================================
+// Center Operating Hours SLA Engine (07:00 - 21:00)
+// Mốc 4 giờ (Cảnh báo Gấp) & Mốc 12 giờ (Hạn chót phản hồi đầu tiên)
+// ============================================
+const CENTER_OPEN_HOUR = 7;
+const CENTER_CLOSE_HOUR = 21;
+const SLA_URGENT_MINUTES = 4 * 60; // 4 giờ hoạt động
+const SLA_LIMIT_MINUTES = 12 * 60; // 12 giờ hoạt động
+
+export function calculateOperatingMinutesBetween(startIso: string, endIso: string): number {
+  const startMs = new Date(startIso).getTime();
+  const endMs = new Date(endIso).getTime();
+  if (isNaN(startMs) || isNaN(endMs) || endMs <= startMs) return 0;
+
+  let totalMinutes = 0;
+  const startDate = new Date(startMs);
+  const endDate = new Date(endMs);
+
+  const curDay = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+  const lastDay = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+
+  while (curDay.getTime() <= lastDay.getTime()) {
+    const opStart = new Date(curDay.getFullYear(), curDay.getMonth(), curDay.getDate(), CENTER_OPEN_HOUR, 0, 0, 0).getTime();
+    const opEnd = new Date(curDay.getFullYear(), curDay.getMonth(), curDay.getDate(), CENTER_CLOSE_HOUR, 0, 0, 0).getTime();
+
+    const segStart = Math.max(startMs, opStart);
+    const segEnd = Math.min(endMs, opEnd);
+    if (segEnd > segStart) {
+      totalMinutes += (segEnd - segStart) / 60000;
+    }
+
+    curDay.setDate(curDay.getDate() + 1);
+  }
+
+  return Math.round(totalMinutes);
+}
+
+export function addOperatingHours(startIso: string, hoursToAdd: number): Date {
+  let remainingMs = Math.max(0, hoursToAdd * 3600000);
+  let cursor = new Date(startIso).getTime();
+  if (isNaN(cursor)) cursor = Date.now();
+
+  const curDate = new Date(cursor);
+  let dayPtr = new Date(curDate.getFullYear(), curDate.getMonth(), curDate.getDate());
+
+  while (remainingMs > 0) {
+    const opStart = new Date(dayPtr.getFullYear(), dayPtr.getMonth(), dayPtr.getDate(), CENTER_OPEN_HOUR, 0, 0, 0).getTime();
+    const opEnd = new Date(dayPtr.getFullYear(), dayPtr.getMonth(), dayPtr.getDate(), CENTER_CLOSE_HOUR, 0, 0, 0).getTime();
+
+    const effectiveStart = Math.max(cursor, opStart);
+    if (effectiveStart < opEnd) {
+      const available = opEnd - effectiveStart;
+      if (available >= remainingMs) {
+        return new Date(effectiveStart + remainingMs);
+      }
+      remainingMs -= available;
+    }
+    dayPtr.setDate(dayPtr.getDate() + 1);
+    cursor = new Date(dayPtr.getFullYear(), dayPtr.getMonth(), dayPtr.getDate(), CENTER_OPEN_HOUR, 0, 0, 0).getTime();
+  }
+
+  return new Date(cursor);
+}
+
+export function formatOperatingDuration(totalMinutes: number): string {
+  const mins = Math.max(0, Math.round(totalMinutes));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h === 0) return `${m}p`;
+  if (m === 0) return `${h}h`;
+  return `${h}h${String(m).padStart(2, '0')}p`;
+}
+
+export interface TicketSLAInfo {
+  isAwaitingFirstResponse: boolean;
+  elapsedMinutes: number;
+  remainingTo12hMinutes: number;
+  isUrgent: boolean;
+  isBreached: boolean;
+  metTier: '4h' | '12h' | 'breached' | 'pending';
+  badgeLabel: string;
+  badgeBg: string;
+  badgeColor: string;
+  badgeBorder: string;
+  detailText: string;
+}
+
+export function getTicketSLAInfo(ticket: SupportTicket, nowIso?: string): TicketSLAInfo {
+  const nowStr = nowIso || new Date().toISOString();
+  const isWaiting = ticket.status === 'new' || ticket.status === 'reopened';
+  const hasFirstResp = Boolean(ticket.first_response_at);
+
+  // Đồng hồ 12h bắt đầu khi học viên tạo ticket (created_at), tính theo giờ hoạt động 7h-21h
+  if (isWaiting && !hasFirstResp) {
+    const elapsedMinutes = calculateOperatingMinutesBetween(ticket.created_at, nowStr);
+    const remainingTo12hMinutes = Math.max(0, SLA_LIMIT_MINUTES - elapsedMinutes);
+    const isBreached = elapsedMinutes >= SLA_LIMIT_MINUTES;
+    const isUrgent = elapsedMinutes >= SLA_URGENT_MINUTES; // >= 4h hoạt động -> mục Gấp
+
+    if (isBreached) {
+      const overdueMins = elapsedMinutes - SLA_LIMIT_MINUTES;
+      return {
+        isAwaitingFirstResponse: true,
+        elapsedMinutes,
+        remainingTo12hMinutes: 0,
+        isUrgent: true,
+        isBreached: true,
+        metTier: 'breached',
+        badgeLabel: `🚨 Gấp · Quá hạn 12h`,
+        badgeBg: '#FEF2F2',
+        badgeColor: '#B91C1C',
+        badgeBorder: '#FECACA',
+        detailText: `Quá hạn SLA 12h (+${formatOperatingDuration(overdueMins)} · giờ HĐ 7h–21h)`,
+      };
+    }
+
+    if (isUrgent) {
+      return {
+        isAwaitingFirstResponse: true,
+        elapsedMinutes,
+        remainingTo12hMinutes,
+        isUrgent: true,
+        isBreached: false,
+        metTier: 'pending',
+        badgeLabel: `🔥 Gấp · Còn ${formatOperatingDuration(remainingTo12hMinutes)}`,
+        badgeBg: '#FFF7ED',
+        badgeColor: '#C2410C',
+        badgeBorder: '#FED7AA',
+        detailText: `Đã chờ ${formatOperatingDuration(elapsedMinutes)} (vượt mốc 4h) · Còn ${formatOperatingDuration(remainingTo12hMinutes)} hạn 12h (7h–21h)`,
+      };
+    }
+
+    return {
+      isAwaitingFirstResponse: true,
+      elapsedMinutes,
+      remainingTo12hMinutes,
+      isUrgent: false,
+      isBreached: false,
+      metTier: 'pending',
+      badgeLabel: `⏱️ ${formatOperatingDuration(elapsedMinutes)} / 12h`,
+      badgeBg: '#FEFCE8',
+      badgeColor: '#A16207',
+      badgeBorder: '#FEF08A',
+      detailText: `Đồng hồ 12h: Đã chờ ${formatOperatingDuration(elapsedMinutes)} · Mốc 4h còn ${formatOperatingDuration(SLA_URGENT_MINUTES - elapsedMinutes)} (7h–21h)`,
+    };
+  }
+
+  // Đã có phản hồi đầu tiên -> dừng đồng hồ & hiển thị kết quả SLA (4h / 12h)
+  const endRef = ticket.first_response_at || ticket.resolved_at || ticket.created_at;
+  const frtMinutes = calculateOperatingMinutesBetween(ticket.created_at, endRef);
+
+  if (frtMinutes <= SLA_URGENT_MINUTES) {
+    return {
+      isAwaitingFirstResponse: false,
+      elapsedMinutes: frtMinutes,
+      remainingTo12hMinutes: SLA_LIMIT_MINUTES - frtMinutes,
+      isUrgent: false,
+      isBreached: false,
+      metTier: '4h',
+      badgeLabel: `✓ SLA 4h (${formatOperatingDuration(frtMinutes)})`,
+      badgeBg: '#F0FDF4',
+      badgeColor: '#15803D',
+      badgeBorder: '#BBF7D0',
+      detailText: `Phản hồi đầu tiên trong ${formatOperatingDuration(frtMinutes)} · Đạt chuẩn 4h (7h–21h)`,
+    };
+  }
+
+  if (frtMinutes <= SLA_LIMIT_MINUTES) {
+    return {
+      isAwaitingFirstResponse: false,
+      elapsedMinutes: frtMinutes,
+      remainingTo12hMinutes: SLA_LIMIT_MINUTES - frtMinutes,
+      isUrgent: false,
+      isBreached: false,
+      metTier: '12h',
+      badgeLabel: `✓ SLA 12h (${formatOperatingDuration(frtMinutes)})`,
+      badgeBg: '#ECFDF5',
+      badgeColor: '#047857',
+      badgeBorder: '#A7F3D0',
+      detailText: `Phản hồi đầu tiên trong ${formatOperatingDuration(frtMinutes)} · Đạt hạn 12h (7h–21h)`,
+    };
+  }
+
+  return {
+    isAwaitingFirstResponse: false,
+    elapsedMinutes: frtMinutes,
+    remainingTo12hMinutes: 0,
+    isUrgent: false,
+    isBreached: true,
+    metTier: 'breached',
+    badgeLabel: `⚠️ Trễ SLA (${formatOperatingDuration(frtMinutes)})`,
+    badgeBg: '#FEF2F2',
+    badgeColor: '#B91C1C',
+    badgeBorder: '#FECACA',
+    detailText: `Phản hồi đầu tiên sau ${formatOperatingDuration(frtMinutes)} (vượt hạn 12h · 7h–21h)`,
+  };
 }
 
 function getFilteredTickets(): SupportTicket[] {
@@ -106,58 +475,25 @@ function getFilteredTickets(): SupportTicket[] {
   const isStudent = user?.role === 'student';
   const isTeacher = user?.role === 'teacher';
   const isTA = user?.role === 'teaching_assistant';
-  const staffId = user?.staff_id;
 
   let list = [...ticketData];
 
-  // 1. Strict role permission (RBAC Scoping)
+  // 1. Strict role permission (RBAC Scoping: chỉ xem học viên lớp mình)
   if (isStudent) {
     const studentId = state.currentStudentView || user?.staff_id;
     list = list.filter(t => t.student_id === studentId);
-  } else if (isTeacher && staffId) {
-    const myClassIds = new Set<string>();
-    classAssignmentData.filter(ca => ca.teacher_id === staffId).forEach(ca => myClassIds.add(ca.class_id));
-    centerClassData.filter(c => c.teacher_id === staffId).forEach(c => myClassIds.add(c.class_id));
-    if (staffId === 'STF003') {
-      myClassIds.add('CLS_IELTS_FND');
-      myClassIds.add('CLS_COMM_01');
-      myClassIds.add('CLS_SELF_01');
-      myClassIds.add('CLS_NN01');
-    } else if (staffId === 'STF004') {
-      myClassIds.add('CLS_TRIAL_01');
-      myClassIds.add('CLS_B1_01');
-      myClassIds.add('CLS003');
-      myClassIds.add('CLS005');
-    }
-    const enrolledStudents = new Set(enrollmentData.filter(e => myClassIds.has(e.class_id)).map(e => e.student_id));
-    list = list.filter(t => t.assigned_to === staffId || myClassIds.has(t.class_id || '') || enrolledStudents.has(t.student_id));
-  } else if (isTA && staffId) {
-    const myClassIds = new Set<string>();
-    classAssignmentData.filter(ca => ca.teaching_assistant_id === staffId).forEach(ca => myClassIds.add(ca.class_id));
-    if (staffId === 'STF005') {
-      myClassIds.add('CLS_IELTS_FND');
-      myClassIds.add('CLS_COMM_01');
-      myClassIds.add('CLS_SELF_01');
-      myClassIds.add('CLS_NN01');
-      myClassIds.add('CLS001');
-      myClassIds.add('CLS004');
-    } else if (staffId === 'STF006') {
-      myClassIds.add('CLS_TRIAL_01');
-      myClassIds.add('CLS_B1_01');
-      myClassIds.add('CLS002');
-      myClassIds.add('CLS003');
-      myClassIds.add('CLS005');
-    }
-    const enrolledStudents = new Set(enrollmentData.filter(e => myClassIds.has(e.class_id)).map(e => e.student_id));
-    list = list.filter(t => t.assigned_to === staffId || myClassIds.has(t.class_id || '') || enrolledStudents.has(t.student_id));
+  } else if (isTeacher || isTA) {
+    list = getBaseTicketsForStaff(user);
   }
 
-  // 2. Filter by status (đồng bộ chính xác 100% với 4 thẻ KPI)
+  // 2. Filter by status (đồng bộ chính xác với 4 thẻ KPI & mục Gấp)
   if (activeStatusFilter !== 'all') {
-    if (activeStatusFilter === 'new') {
-      list = list.filter(t => t.status === 'new' || t.status === 'waiting_student');
+    if (activeStatusFilter === 'urgent') {
+      list = list.filter(t => getTicketSLAInfo(t).isUrgent);
+    } else if (activeStatusFilter === 'new') {
+      list = list.filter(t => t.status === 'new' || t.status === 'reopened');
     } else if (activeStatusFilter === 'in_progress') {
-      list = list.filter(t => ['in_progress', 'assigned', 'escalated'].includes(t.status));
+      list = list.filter(t => ['in_progress', 'assigned', 'escalated', 'waiting_student'].includes(t.status));
     } else if (activeStatusFilter === 'resolved') {
       list = list.filter(t => ['resolved', 'closed'].includes(t.status));
     }
@@ -194,6 +530,18 @@ function getFilteredTickets(): SupportTicket[] {
     });
   }
 
+  // 7. Sắp xếp hội thoại: Nếu đang lọc Gấp thì ưu tiên ca chờ lâu nhất lên đầu, còn lại ưu tiên tin nhắn mới nhất
+  list.sort((a, b) => {
+    if (activeStatusFilter === 'urgent') {
+      return getTicketSLAInfo(b).elapsedMinutes - getTicketSLAInfo(a).elapsedMinutes;
+    }
+    const lastA = getLatestMessage(a.ticket_id);
+    const lastB = getLatestMessage(b.ticket_id);
+    const timeA = new Date(lastA?.sent_at || a.created_at).getTime();
+    const timeB = new Date(lastB?.sent_at || b.created_at).getTime();
+    return timeB - timeA;
+  });
+
   return list;
 }
 
@@ -203,60 +551,26 @@ function computeKPIs() {
   const isStudent = user?.role === 'student';
   const isTeacher = user?.role === 'teacher';
   const isTA = user?.role === 'teaching_assistant';
-  const staffId = user?.staff_id;
 
   let baseTickets = [...ticketData];
   if (isStudent) {
-    const currentStudentId = state.currentStudentView || staffId;
+    const currentStudentId = state.currentStudentView || user?.staff_id;
     baseTickets = baseTickets.filter(t => t.student_id === currentStudentId);
-  } else if (isTeacher && staffId) {
-    const myClassIds = new Set<string>();
-    classAssignmentData.filter(ca => ca.teacher_id === staffId).forEach(ca => myClassIds.add(ca.class_id));
-    centerClassData.filter(c => c.teacher_id === staffId).forEach(c => myClassIds.add(c.class_id));
-    if (staffId === 'STF003') {
-      myClassIds.add('CLS_IELTS_FND');
-      myClassIds.add('CLS_COMM_01');
-      myClassIds.add('CLS_SELF_01');
-      myClassIds.add('CLS_NN01');
-    } else if (staffId === 'STF004') {
-      myClassIds.add('CLS_TRIAL_01');
-      myClassIds.add('CLS_B1_01');
-      myClassIds.add('CLS003');
-      myClassIds.add('CLS005');
-    }
-    const enrolledStudents = new Set(enrollmentData.filter(e => myClassIds.has(e.class_id)).map(e => e.student_id));
-    baseTickets = baseTickets.filter(t => t.assigned_to === staffId || myClassIds.has(t.class_id || '') || enrolledStudents.has(t.student_id));
-  } else if (isTA && staffId) {
-    const myClassIds = new Set<string>();
-    classAssignmentData.filter(ca => ca.teaching_assistant_id === staffId).forEach(ca => myClassIds.add(ca.class_id));
-    if (staffId === 'STF005') {
-      myClassIds.add('CLS_IELTS_FND');
-      myClassIds.add('CLS_COMM_01');
-      myClassIds.add('CLS_SELF_01');
-      myClassIds.add('CLS_NN01');
-      myClassIds.add('CLS001');
-      myClassIds.add('CLS004');
-    } else if (staffId === 'STF006') {
-      myClassIds.add('CLS_TRIAL_01');
-      myClassIds.add('CLS_B1_01');
-      myClassIds.add('CLS002');
-      myClassIds.add('CLS003');
-      myClassIds.add('CLS005');
-    }
-    const enrolledStudents = new Set(enrollmentData.filter(e => myClassIds.has(e.class_id)).map(e => e.student_id));
-    baseTickets = baseTickets.filter(t => t.assigned_to === staffId || myClassIds.has(t.class_id || '') || enrolledStudents.has(t.student_id));
+  } else if (isTeacher || isTA) {
+    baseTickets = getBaseTicketsForStaff(user);
   }
 
   const total = baseTickets.length;
-  const waiting = baseTickets.filter(t => t.status === 'new' || t.status === 'waiting_student').length;
-  const inProgress = baseTickets.filter(t => ['in_progress', 'assigned', 'escalated'].includes(t.status)).length;
+  const waiting = baseTickets.filter(t => t.status === 'new' || t.status === 'reopened').length;
+  const inProgress = baseTickets.filter(t => ['in_progress', 'assigned', 'escalated', 'waiting_student'].includes(t.status)).length;
   const resolved = baseTickets.filter(t => ['resolved', 'closed'].includes(t.status)).length;
+  const urgent = baseTickets.filter(t => getTicketSLAInfo(t).isUrgent).length;
 
-  return { total, waiting, inProgress, resolved };
+  return { total, waiting, inProgress, resolved, urgent };
 }
 
-function getLatestMessage(ticketId: string): SupportMessage | undefined {
-  const msgs = messageData.filter(m => m.ticket_id === ticketId);
+function getLatestMessage(ticketId: string, hideInternalNotes = false): SupportMessage | undefined {
+  const msgs = messageData.filter(m => m.ticket_id === ticketId && (!hideInternalNotes || !m.is_internal_note));
   return msgs.length > 0 ? msgs[msgs.length - 1] : undefined;
 }
 
@@ -264,6 +578,8 @@ function getLatestMessage(ticketId: string): SupportMessage | undefined {
 // Render Conversation List Cards (Left Column)
 // ============================================
 function renderConversationCards(tickets: SupportTicket[]): string {
+  const isStudentView = getState().currentUser?.role === 'student';
+
   if (tickets.length === 0) {
     return `
       <div style="padding:48px 20px;text-align:center;color:#7F7A72">
@@ -277,18 +593,27 @@ function renderConversationCards(tickets: SupportTicket[]): string {
   return tickets.map(ticket => {
     const student = studentData.find(s => s.student_id === ticket.student_id);
     const studentName = student?.full_name ?? getStudentName(ticket.student_id);
-    const initials = student?.avatar_initials || getInitials(studentName);
+    const assignedStaff = getStaffInfo(ticket.assigned_to);
     const className = getClassName(ticket.class_id);
-    const latestMsg = getLatestMessage(ticket.ticket_id);
+    const latestMsg = getLatestMessage(ticket.ticket_id, isStudentView);
     const isActive = activeTicketId === ticket.ticket_id;
+
+    // Contact name and avatar depending on role view
+    const displayName = isStudentView ? assignedStaff.name : studentName;
+    const roleBadgeHtml = isStudentView
+      ? `<span style="font-size:10px;font-weight:700;background:${assignedStaff.role === 'teaching_assistant' ? '#EFF6FF' : '#F3EFFF'};color:${assignedStaff.role === 'teaching_assistant' ? '#2563EB' : '#6C47D9'};border:1px solid ${assignedStaff.role === 'teaching_assistant' ? '#BFDBFE' : '#E0D4FC'};padding:1px 6px;border-radius:4px;flex-shrink:0">${assignedStaff.roleLabel}</span>`
+      : '';
+    const initials = isStudentView
+      ? assignedStaff.initials
+      : (student?.avatar_initials || getInitials(studentName));
 
     // Status badge formatting
     let statusLabel = 'Đang trao đổi';
     let statusBg = '#E0F2FE';
     let statusColor = '#0369A1';
 
-    if (ticket.status === 'new' || ticket.status === 'waiting_student') {
-      statusLabel = ticket.status === 'waiting_student' ? 'Chờ học viên' : 'Chờ phản hồi';
+    if (ticket.status === 'new' || ticket.status === 'reopened') {
+      statusLabel = ticket.status === 'reopened' ? 'Mở lại · Chờ phản hồi' : 'Chờ phản hồi';
       statusBg = '#FEE2E2';
       statusColor = '#DC2626';
     } else if (ticket.status === 'resolved' || ticket.status === 'closed') {
@@ -299,6 +624,10 @@ function renderConversationCards(tickets: SupportTicket[]): string {
       statusLabel = 'Chuyển cấp';
       statusBg = '#FEF3C7';
       statusColor = '#B45309';
+    } else if (ticket.status === 'waiting_student') {
+      statusLabel = 'Đang trao đổi · Chờ HV';
+      statusBg = '#E0F2FE';
+      statusColor = '#0369A1';
     } else {
       statusLabel = 'Đang trao đổi';
       statusBg = '#E0F2FE';
@@ -315,36 +644,56 @@ function renderConversationCards(tickets: SupportTicket[]): string {
 
     const previewText = latestMsg ? latestMsg.content : (ticket.description || 'Chưa có tin nhắn');
 
+    const activeBorder = isStudentView ? '#6C47D9' : '#A93226';
+    const activeBg = isStudentView ? '#F3EFFF' : '#FDF6F5';
+    const tagBg = isStudentView ? '#F3EFFF' : '#F5E6E4';
+    const tagColor = isStudentView ? '#6C47D9' : '#A93226';
+    const avatarBg = isStudentView ? (assignedStaff.role === 'teaching_assistant' ? '#EFF6FF' : '#F3EFFF') : '#FFF8EC';
+    const avatarBorder = isStudentView ? (assignedStaff.role === 'teaching_assistant' ? '#BFDBFE' : '#E0D4FC') : '#F5DEC2';
+    const avatarTextColor = isStudentView ? (assignedStaff.role === 'teaching_assistant' ? '#2563EB' : '#6C47D9') : '#A93226';
+
+    const hasUnread = ticket.status === 'new' || ticket.status === 'reopened'
+      || (!isStudentView && latestMsg?.sender_role === 'student')
+      || (isStudentView && latestMsg && latestMsg.sender_role !== 'student' && ticket.status !== 'resolved' && ticket.status !== 'closed');
+
+    const slaInfo = !isStudentView ? getTicketSLAInfo(ticket) : null;
+    const urgentBg = !isActive && slaInfo?.isUrgent
+      ? (slaInfo.isBreached ? '#FFF8F8' : '#FFFCF5')
+      : (isActive ? activeBg : '#FFFFFF');
+
     return `
       <div 
         class="conversation-card ${isActive ? 'active' : ''}" 
         data-ticket-id="${ticket.ticket_id}"
         style="
           padding:14px 16px;
-          border-bottom:1px solid #F5EFEB;
+          border-bottom:1px solid ${isStudentView ? '#EFEAFC' : '#F5EFEB'};
           cursor:pointer;
           transition:all 0.15s ease;
-          background:${isActive ? '#FDF6F5' : '#FFFFFF'};
-          border-left:${isActive ? '4px solid #A93226' : '4px solid transparent'};
+          background:${urgentBg};
+          border-left:${isActive ? `4px solid ${activeBorder}` : (slaInfo?.isUrgent ? `4px solid ${slaInfo.isBreached ? '#DC2626' : '#EA580C'}` : '4px solid transparent')};
         "
       >
         <div style="display:flex;align-items:flex-start;gap:12px">
           <!-- Avatar tròn -->
           <div style="position:relative;flex-shrink:0">
-            <div style="width:40px;height:40px;border-radius:50%;background:#FFF8EC;border:1.5px solid #F5DEC2;display:flex;align-items:center;justify-content:center;font-weight:700;color:#A93226;font-size:13px">
+            <div style="width:40px;height:40px;border-radius:50%;background:${avatarBg};border:1.5px solid ${avatarBorder};display:flex;align-items:center;justify-content:center;font-weight:700;color:${avatarTextColor};font-size:13px">
               ${initials}
             </div>
-            ${ticket.status === 'new' ? `
-              <span style="position:absolute;bottom:0;right:0;width:10px;height:10px;border-radius:50%;background:#EF4444;border:2px solid #FFFFFF"></span>
+            ${hasUnread ? `
+              <span style="position:absolute;bottom:0;right:0;width:11px;height:11px;border-radius:50%;background:#EF4444;border:2px solid #FFFFFF" title="Có tin nhắn mới"></span>
             ` : ''}
           </div>
 
           <!-- Nội dung tóm tắt -->
           <div style="flex:1;min-width:0">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:2px">
-              <span style="font-weight:700;font-size:13.5px;color:#2D2824;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px">
-                ${studentName}
-              </span>
+              <div style="display:flex;align-items:center;gap:6px;min-width:0">
+                <span style="font-weight:700;font-size:13.5px;color:#2D2824;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:145px">
+                  ${displayName}
+                </span>
+                ${roleBadgeHtml}
+              </div>
               <span style="font-size:11px;color:#9E968D;flex-shrink:0">
                 ${formatTimeAgo(latestMsg?.sent_at || ticket.created_at)}
               </span>
@@ -352,7 +701,7 @@ function renderConversationCards(tickets: SupportTicket[]): string {
 
             <!-- Dòng tiêu đề & category -->
             <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
-              <span style="font-size:10.5px;font-weight:700;background:#F5E6E4;color:#A93226;padding:1px 6px;border-radius:4px;flex-shrink:0">
+              <span style="font-size:10.5px;font-weight:700;background:${tagBg};color:${tagColor};padding:1px 6px;border-radius:4px;flex-shrink:0">
                 ${categoryBadge}
               </span>
               <span style="font-size:12px;font-weight:600;color:#524B43;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
@@ -362,17 +711,24 @@ function renderConversationCards(tickets: SupportTicket[]): string {
 
             <!-- Dòng preview tin nhắn -->
             <div style="font-size:12px;color:${isActive ? '#2D2824' : '#7F7A72'};font-weight:${ticket.status === 'new' ? '600' : '400'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px">
-              ${latestMsg?.sender_role !== 'student' ? '<span style="color:#A93226;font-weight:600">Bạn: </span>' : ''}${previewText}
+              ${latestMsg && (isStudentView ? latestMsg.sender_role === 'student' : latestMsg.sender_role !== 'student') ? `<span style="color:${tagColor};font-weight:600">Bạn: </span>` : ''}${previewText}
             </div>
 
-            <!-- Footer thẻ: Lớp & Trạng thái -->
-            <div style="display:flex;align-items:center;justify-content:space-between;font-size:11px">
-              <span style="color:#9E968D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px">
+            <!-- Footer thẻ: Lớp, SLA & Trạng thái -->
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 6px;font-size:11px">
+              <span style="color:#9E968D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px">
                 ${className}
               </span>
-              <span style="background:${statusBg};color:${statusColor};padding:2px 8px;border-radius:99px;font-weight:700;font-size:10.5px">
-                ${statusLabel}
-              </span>
+              <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+                ${slaInfo ? `
+                  <span title="${slaInfo.detailText}" style="background:${slaInfo.badgeBg};color:${slaInfo.badgeColor};border:1px solid ${slaInfo.badgeBorder};padding:1px 6px;border-radius:99px;font-weight:700;font-size:10px;white-space:nowrap">
+                    ${slaInfo.badgeLabel}
+                  </span>
+                ` : ''}
+                <span style="background:${statusBg};color:${statusColor};padding:2px 7px;border-radius:99px;font-weight:700;font-size:10px;white-space:nowrap">
+                  ${statusLabel}
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -385,19 +741,28 @@ function renderConversationCards(tickets: SupportTicket[]): string {
 // Render Messenger Thread Pane (Right Column)
 // ============================================
 function renderMessengerPane(ticket?: SupportTicket | null): string {
+  const isStudentMode = getState().currentUser?.role === 'student';
+  const accentColor = isStudentMode ? '#6C47D9' : '#A93226';
+  const softBg = isStudentMode ? '#F3EFFF' : '#F5E6E4';
+  const softBorder = isStudentMode ? '#E0D4FC' : '#E8C9C5';
+  const paneBorder = isStudentMode ? '#E8E2F8' : '#EAE4D8';
+  const bodyBg = isStudentMode ? '#F8F6FF' : '#FAF7F2';
+
   if (!ticket) {
     return `
       <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px;color:#7F7A72;text-align:center">
-        <div style="width:72px;height:72px;background:#F5E6E4;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:32px;color:#A93226;margin-bottom:16px">
+        <div style="width:72px;height:72px;background:${softBg};border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:32px;color:${accentColor};margin-bottom:16px">
           💬
         </div>
         <h3 style="font-size:18px;font-weight:800;color:#2D2824;margin:0 0 6px 0">Chọn một cuộc trò chuyện</h3>
         <p style="font-size:13.5px;max-width:380px;line-height:1.5;margin:0 0 20px 0">
-          Chọn một cuộc hội thoại ở danh sách bên trái hoặc bấm nút "Nhắn tin với học viên" để khởi tạo trao đổi mới.
+          ${isStudentMode
+            ? 'Chọn cuộc trò chuyện bên trái hoặc bấm nút bên dưới để gửi câu hỏi mới cho Thầy/Cô.'
+            : 'Chọn một cuộc hội thoại ở danh sách bên trái hoặc bấm nút "Nhắn tin với học viên" để khởi tạo trao đổi mới.'}
         </p>
-        <button class="btn-open-new-chat" style="background:#A93226;color:#FFFFFF;border:none;border-radius:99px;font-weight:700;padding:9px 20px;font-size:13.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
+        <button class="btn-open-new-chat" style="background:${accentColor};color:#FFFFFF;border:none;border-radius:99px;font-weight:700;padding:9px 20px;font-size:13.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
           <span>+</span>
-          <span>Nhắn tin với học viên</span>
+          <span>${isStudentMode ? 'Gửi câu hỏi mới' : 'Nhắn tin với học viên'}</span>
         </button>
       </div>
     `;
@@ -408,35 +773,49 @@ function renderMessengerPane(ticket?: SupportTicket | null): string {
   const isStudent = currentUser?.role === 'student';
   const student = studentData.find(s => s.student_id === ticket.student_id);
   const studentName = student?.full_name ?? getStudentName(ticket.student_id);
+  const assignedStaff = getStaffInfo(ticket.assigned_to);
   const studentInitials = student?.avatar_initials || getInitials(studentName);
+  const staffInitials = assignedStaff.initials;
   const className = getClassName(ticket.class_id);
   const messages = messageData.filter(m => m.ticket_id === ticket.ticket_id && (!isStudent || !m.is_internal_note));
 
   const isResolved = ticket.status === 'resolved' || ticket.status === 'closed';
 
+  const avatarDisplayInitials = isStudent ? staffInitials : studentInitials;
+  const avatarDisplayBg = isStudent ? (assignedStaff.role === 'teaching_assistant' ? '#EFF6FF' : '#F3EFFF') : softBg;
+  const avatarDisplayBorder = isStudent ? (assignedStaff.role === 'teaching_assistant' ? '#BFDBFE' : '#E0D4FC') : softBorder;
+  const avatarDisplayText = isStudent ? (assignedStaff.role === 'teaching_assistant' ? '#2563EB' : '#6C47D9') : accentColor;
+  const slaInfo = !isStudent ? getTicketSLAInfo(ticket) : null;
+
   return `
     <div style="flex:1;display:flex;flex-direction:column;height:100%;min-width:0;background:#FFFFFF">
       
       <!-- 1. Header Messenger -->
-      <div style="padding:14px 22px;border-bottom:1px solid #EAE4D8;background:#FFFDFB;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0">
+      <div class="support-messenger-header" style="border-bottom:1px solid ${paneBorder};background:${isStudentMode ? '#FAF8FF' : '#FFFDFB'}">
         <div style="display:flex;align-items:center;gap:12px;min-width:0">
           <div style="position:relative;flex-shrink:0">
-            <div style="width:42px;height:42px;border-radius:50%;background:#F5E6E4;border:1.5px solid #E8C9C5;display:flex;align-items:center;justify-content:center;font-weight:800;color:#A93226;font-size:14px">
-              ${studentInitials}
+            <div style="width:42px;height:42px;border-radius:50%;background:${avatarDisplayBg};border:1.5px solid ${avatarDisplayBorder};display:flex;align-items:center;justify-content:center;font-weight:800;color:${avatarDisplayText};font-size:14px">
+              ${avatarDisplayInitials}
             </div>
             <span style="position:absolute;bottom:0;right:0;width:11px;height:11px;border-radius:50%;background:#10B981;border:2px solid #FFFFFF" title="Đang trực tuyến"></span>
           </div>
           <div style="min-width:0">
             <div style="display:flex;align-items:center;gap:8px">
               <h2 style="font-size:15px;font-weight:800;color:#2D2824;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-                ${studentName}
+                ${isStudentMode ? assignedStaff.name : studentName}
               </h2>
-              <span style="font-size:11px;font-weight:700;color:#7F7A72;background:#FAF7F2;border:1px solid #EAE4D8;border-radius:6px;padding:1px 6px">
-                ${student?.student_code || ticket.student_id}
-              </span>
+              ${isStudentMode ? `
+                <span style="font-size:11px;font-weight:700;color:${assignedStaff.role === 'teaching_assistant' ? '#2563EB' : '#6C47D9'};background:${assignedStaff.role === 'teaching_assistant' ? '#EFF6FF' : '#F3EFFF'};border:1px solid ${assignedStaff.role === 'teaching_assistant' ? '#BFDBFE' : '#E0D4FC'};border-radius:6px;padding:1px 8px">
+                  ${assignedStaff.roleLabel} phụ trách
+                </span>
+              ` : `
+                <span style="font-size:11px;font-weight:700;color:#7F7A72;background:#FAF7F2;border:1px solid #EAE4D8;border-radius:6px;padding:1px 6px">
+                  ${student?.student_code || ticket.student_id}
+                </span>
+              `}
             </div>
             <div style="font-size:12px;color:#7F7A72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px">
-              <span style="font-weight:600;color:#A93226">${ticket.title}</span> · <span>${className}</span>
+              <span style="font-weight:600;color:${accentColor}">${ticket.title}</span> · <span>${className}</span>
             </div>
           </div>
         </div>
@@ -488,24 +867,35 @@ function renderMessengerPane(ticket?: SupportTicket | null): string {
         </div>
       </div>
 
+      ${slaInfo ? `
+        <!-- Thanh trạng thái SLA phản hồi đầu tiên (Giờ hoạt động 7h-21h · Mốc 4h & 12h) -->
+        <div style="padding:7px 22px;background:${slaInfo.badgeBg};border-bottom:1px solid ${slaInfo.badgeBorder};display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;color:${slaInfo.badgeColor};font-weight:700;flex-shrink:0">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span>${slaInfo.badgeLabel}</span>
+            <span style="font-weight:500;opacity:0.9">· ${slaInfo.detailText}</span>
+          </div>
+          <span style="font-size:11px;font-weight:600;opacity:0.85">Giờ hoạt động trung tâm: 07:00 – 21:00</span>
+        </div>
+      ` : ''}
+
       <!-- 2. Thân hội thoại Messenger (Scrollable) -->
       <div 
         id="messenger-body-container"
-        style="flex:1;overflow-y:auto;padding:20px 24px;background:#FAF7F2;display:flex;flex-direction:column;gap:14px"
+        style="flex:1;overflow-y:auto;padding:20px 24px;background:${bodyBg};display:flex;flex-direction:column;gap:14px"
       >
         <!-- Khung mô tả vấn đề ban đầu -->
-        <div style="background:#FFFDFB;border:1px solid #EAE4D8;border-radius:14px;padding:14px 18px;margin-bottom:8px">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+        <div style="background:#FFFFFF;border:1px solid ${paneBorder};border-radius:14px;padding:14px 18px;margin-bottom:8px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px;flex-wrap:wrap">
             <div style="display:flex;align-items:center;gap:8px">
-              <span style="font-size:11px;font-weight:700;background:#F5E6E4;color:#A93226;padding:2px 8px;border-radius:4px">
-                Mã: ${ticket.ticket_code}
+              <span style="font-size:11px;font-weight:700;background:${softBg};color:${accentColor};padding:2px 8px;border-radius:4px">
+                ${className}
               </span>
               <span style="font-size:12.5px;font-weight:700;color:#2D2824">
-                Chủ đề: ${ticket.title}
+                ${ticket.title}
               </span>
             </div>
             <span style="font-size:11px;color:#9E968D">
-              Bắt đầu: ${formatDateTime(ticket.created_at)}
+              ${formatDateTime(ticket.created_at)}
             </span>
           </div>
           <div style="font-size:13px;color:#524B43;line-height:1.5">
@@ -514,7 +904,7 @@ function renderMessengerPane(ticket?: SupportTicket | null): string {
         </div>
 
         <div style="text-align:center;margin:4px 0">
-          <span style="font-size:11px;font-weight:600;color:#9E968D;background:#EAE4D8;padding:2px 10px;border-radius:99px">
+          <span style="font-size:11px;font-weight:600;color:#9E968D;background:${paneBorder};padding:2px 10px;border-radius:99px">
             Lịch sử trao đổi
           </span>
         </div>
@@ -543,39 +933,81 @@ function renderMessengerPane(ticket?: SupportTicket | null): string {
       ` : ''}
 
       <!-- 4. Footer nhập tin nhắn Messenger -->
-      <div style="padding:14px 20px;border-top:1px solid #EAE4D8;background:#FFFFFF;flex-shrink:0">
-        <div style="border:1.5px solid #EAE4D8;border-radius:16px;background:#FAF7F2;padding:8px 12px;transition:border-color 0.15s ease">
-          <textarea 
-            id="messenger-reply-input" 
-            placeholder="${isStudent ? 'Nhập tin nhắn gửi tới Giảng viên / Trợ giảng... (Enter để gửi, Shift+Enter xuống dòng)' : 'Nhập tin nhắn trao đổi với học viên... (Enter để gửi, Shift+Enter xuống dòng)'}" 
-            style="width:100%;min-height:56px;max-height:120px;border:none;background:transparent;outline:none;font-size:13.5px;color:#2D2824;resize:none;line-height:1.45;font-family:inherit"
-          ></textarea>
-          
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;border-top:1px solid #F0EAE1;padding-top:6px">
-            <div>
-              ${!isStudent ? `
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#7F7A72;cursor:pointer;user-select:none">
-                  <input type="checkbox" id="messenger-internal-check" style="accent-color:#A93226;cursor:pointer" />
-                  <span>🔒 Lưu dạng ghi chú nội bộ (chỉ GV/TG thấy)</span>
-                </label>
+      ${isResolved ? `
+        <div style="padding:16px 20px;border-top:1px solid ${paneBorder};background:${isStudent ? '#FAF8FF' : '#FFFDFB'};flex-shrink:0">
+          <div style="background:#F0FDF4;border:1.5px solid #BBF7D0;border-radius:14px;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:10px">
+              <span style="font-size:22px;color:#16A34A">✓</span>
+              <div>
+                <div style="font-size:13px;font-weight:700;color:#166534">Chủ đề này đã được hoàn tất giải quyết</div>
+                <div style="font-size:11.5px;color:#15803D;margin-top:2px">
+                  ${isStudent ? 'Nếu em cần trao đổi thêm về chủ đề này, hãy bấm "Mở lại trao đổi", hoặc tạo một chủ đề mới ở góc trên.' : 'Cuộc trò chuyện đã hoàn tất. Có thể mở lại bất cứ lúc nào.'}
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              ${isStudent ? `
+                <button id="btn-student-reopen" data-ticket-id="${ticket.ticket_id}" style="background:#6C47D9;color:#FFFFFF;border:none;border-radius:99px;padding:7px 18px;font-size:12.5px;font-weight:700;cursor:pointer;box-shadow:0 2px 8px rgba(108,71,217,0.25)">
+                  ↻ Mở lại trao đổi
+                </button>
               ` : `
-                <span style="font-size:11.5px;color:#9E968D">Hệ thống hỗ trợ 24/7 của EduTrack English</span>
+                <button id="btn-quick-reopen" class="btn-messenger-action" data-ticket-id="${ticket.ticket_id}" style="background:#FAF7F2;color:#7F7A72;border:1px solid #EAE4D8;border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:600;cursor:pointer">
+                  ↻ Mở lại ticket
+                </button>
               `}
             </div>
-
-            <button 
-              id="btn-messenger-send"
-              style="background:#A93226;color:#FFFFFF;border:none;border-radius:99px;padding:7px 18px;font-size:13px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 2px 8px rgba(169,50,38,0.2);transition:all 0.15s ease"
-            >
-              <span>Gửi tin</span>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="22" y1="2" x2="11" y2="13"></line>
-                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-              </svg>
-            </button>
           </div>
         </div>
-      </div>
+      ` : `
+        <div style="padding:14px 20px;border-top:1px solid ${paneBorder};background:#FFFFFF;flex-shrink:0">
+          <!-- Thanh ngữ cảnh rõ ràng giúp học viên biết đang gõ vào đâu và gửi cho ai -->
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:12px">
+            <div style="display:flex;align-items:center;gap:6px;color:#524B43;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+              <span style="color:${accentColor}">💬</span>
+              <span>Đang phản hồi trong: <b style="color:#2D2824">${ticket.title}</b></span>
+              <span style="color:#9E968D">·</span>
+              <span>Gửi tới: <b style="color:${isStudent ? (assignedStaff.role === 'teaching_assistant' ? '#2563EB' : '#6C47D9') : '#2D2824'}">${isStudent ? `${assignedStaff.roleLabel} ${assignedStaff.name}` : studentName}</b></span>
+            </div>
+            ${isStudent ? `
+              <span style="font-size:11px;color:#736B7C;flex-shrink:0">
+                💡 Vấn đề khác? Bấm <a href="javascript:void(0)" class="btn-open-new-chat" style="color:#6C47D9;font-weight:700;text-decoration:none">+ Mở chủ đề mới</a>
+              </span>
+            ` : ''}
+          </div>
+
+          <div style="border:1.5px solid ${paneBorder};border-radius:16px;background:${bodyBg};padding:8px 12px;transition:border-color 0.15s ease">
+            <textarea 
+              id="messenger-reply-input" 
+              placeholder="${isStudent ? `Nhập tin nhắn phản hồi tiếp tới ${assignedStaff.roleLabel} ${assignedStaff.name}... (Enter để gửi, Shift+Enter xuống dòng)` : 'Nhập tin nhắn trao đổi với học viên... (Enter để gửi, Shift+Enter xuống dòng)'}" 
+              style="width:100%;min-height:56px;max-height:120px;border:none;background:transparent;outline:none;font-size:13.5px;color:#2D2824;resize:none;line-height:1.45;font-family:inherit"
+            ></textarea>
+            
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;border-top:1px solid ${paneBorder};padding-top:6px">
+              <div>
+                ${!isStudent ? `
+                  <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#7F7A72;cursor:pointer;user-select:none">
+                    <input type="checkbox" id="messenger-internal-check" style="accent-color:#A93226;cursor:pointer" />
+                    <span>🔒 Lưu dạng ghi chú nội bộ (chỉ GV/TG thấy)</span>
+                  </label>
+                ` : `
+                  <span style="font-size:11.5px;color:#736B7C">Kênh phản hồi trực tiếp</span>
+                `}
+              </div>
+
+              <button 
+                id="btn-messenger-send"
+                style="background:${accentColor};color:#FFFFFF;border:none;border-radius:99px;padding:7px 18px;font-size:13px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 2px 8px ${isStudent ? 'rgba(108,71,217,0.25)' : 'rgba(169,50,38,0.2)'};transition:all 0.15s ease"
+              >
+                <span>Gửi tin</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="22" y1="2" x2="11" y2="13"></line>
+                  <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      `}
 
     </div>
   `;
@@ -593,6 +1025,7 @@ function renderMessageBubbles(messages: SupportMessage[], isStudentView = false)
 
   return messages.map(msg => {
     const isSenderStudent = msg.sender_role === 'student';
+    const isMyOwnMessage = isStudentView ? isSenderStudent : !isSenderStudent;
 
     // 1. Ghi chú nội bộ
     if (msg.is_internal_note) {
@@ -608,12 +1041,17 @@ function renderMessageBubbles(messages: SupportMessage[], isStudentView = false)
       `;
     }
 
-    // 2. Tin nhắn từ Học viên (Căn bên trái)
-    if (isSenderStudent) {
-      const initials = getInitials(msg.sender_name);
+    const initials = getInitials(msg.sender_name);
+    const bubbleAccent = isStudentView ? '#6C47D9' : '#A93226';
+    const otherAvatarBg = isStudentView ? '#F3EFFF' : '#FFF8EC';
+    const otherAvatarBorder = isStudentView ? '#E0D4FC' : '#F5DEC2';
+    const otherBubbleBorder = isStudentView ? '#E8E2F8' : '#EAE4D8';
+
+    // 2. Tin nhắn của người đối diện (Căn bên trái)
+    if (!isMyOwnMessage) {
       return `
         <div style="display:flex;align-items:flex-start;gap:10px;max-width:76%;align-self:flex-start">
-          <div style="width:34px;height:34px;border-radius:50%;background:#FFF8EC;border:1px solid #F5DEC2;color:#A93226;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11.5px;flex-shrink:0">
+          <div style="width:34px;height:34px;border-radius:50%;background:${otherAvatarBg};border:1px solid ${otherAvatarBorder};color:${bubbleAccent};display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11.5px;flex-shrink:0">
             ${initials}
           </div>
           <div>
@@ -621,7 +1059,7 @@ function renderMessageBubbles(messages: SupportMessage[], isStudentView = false)
               <span style="font-size:12px;font-weight:700;color:#2D2824">${msg.sender_name}</span>
               <span style="font-size:11px;color:#9E968D">${formatTimeAgo(msg.sent_at)}</span>
             </div>
-            <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:16px 16px 16px 4px;padding:11px 15px;color:#2D2824;font-size:13.5px;line-height:1.5;box-shadow:0 1px 4px rgba(45,40,36,0.03);word-break:break-word">
+            <div style="background:#FFFFFF;border:1px solid ${otherBubbleBorder};border-radius:16px 16px 16px 4px;padding:11px 15px;color:#2D2824;font-size:13.5px;line-height:1.5;box-shadow:0 1px 4px rgba(45,40,36,0.03);word-break:break-word">
               ${escapeHtml(msg.content)}
             </div>
           </div>
@@ -629,19 +1067,18 @@ function renderMessageBubbles(messages: SupportMessage[], isStudentView = false)
       `;
     }
 
-    // 3. Tin nhắn từ Giáo viên / Trợ giảng / Quản lý (Căn bên phải)
-    const initials = getInitials(msg.sender_name);
+    // 3. Tin nhắn của chính người đang đăng nhập (Căn bên phải)
     return `
       <div style="display:flex;align-items:flex-start;gap:10px;max-width:76%;align-self:flex-end;flex-direction:row-reverse">
-        <div style="width:34px;height:34px;border-radius:50%;background:#A93226;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11.5px;flex-shrink:0">
+        <div style="width:34px;height:34px;border-radius:50%;background:${bubbleAccent};color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11.5px;flex-shrink:0">
           ${initials}
         </div>
         <div style="display:flex;flex-direction:column;align-items:flex-end">
           <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px">
             <span style="font-size:11px;color:#9E968D">${formatTimeAgo(msg.sent_at)}</span>
-            <span style="font-size:12px;font-weight:700;color:#A93226">${msg.sender_name}</span>
+            <span style="font-size:12px;font-weight:700;color:${bubbleAccent}">${msg.sender_name}</span>
           </div>
-          <div style="background:#A93226;color:#FFFFFF;border-radius:16px 16px 4px 16px;padding:11px 15px;font-size:13.5px;line-height:1.5;box-shadow:0 2px 8px rgba(169,50,38,0.18);word-break:break-word">
+          <div style="background:${bubbleAccent};color:#FFFFFF;border-radius:16px 16px 4px 16px;padding:11px 15px;font-size:13.5px;line-height:1.5;box-shadow:0 2px 8px ${isStudentView ? 'rgba(108,71,217,0.22)' : 'rgba(169,50,38,0.18)'};word-break:break-word">
             ${escapeHtml(msg.content)}
           </div>
         </div>
@@ -657,6 +1094,18 @@ export function renderSupportPage(): string {
   const state = getState();
   const user = state.currentUser;
   const isStudent = user?.role === 'student';
+
+  // Tự động reset bộ lọc khi đổi tài khoản / đổi vai trò (tránh bị kẹt trạng thái cũ giữa Học viên và Thầy Cường)
+  if (user && (user.role !== lastUserRole || user.staff_id !== lastUserId)) {
+    lastUserRole = user.role;
+    lastUserId = user.staff_id;
+    activeStatusFilter = 'all';
+    selectedStudentFilter = 'all';
+    selectedClassFilter = 'all';
+    activeCategoryFilter = 'all';
+    searchKeyword = '';
+    activeTicketId = null;
+  }
 
   // Check URL query params from hash, e.g. #/support?studentId=SV002 or #/support?ticketId=TK008
   const hash = window.location.hash;
@@ -694,18 +1143,13 @@ export function renderSupportPage(): string {
   const activeTicket = activeTicketId ? ticketData.find(t => t.ticket_id === activeTicketId) : undefined;
 
   // Available students and classes for dropdowns
-  let availableClasses: Array<{ class_id: string; class_name: string }> = centerClassData.length > 0 ? centerClassData : classData;
+  const currentStudentId = state.currentStudentView || user?.staff_id || null;
+  const availableClasses = getAvailableClasses(user, currentStudentId);
   const isTeacher = user?.role === 'teacher';
   const isTA = user?.role === 'teaching_assistant';
   let availableStudents = studentData.filter(s => s.status === 'active');
-  if (isStudent) {
-    const studentId = state.currentStudentView || user?.staff_id;
-    const enrolledClassIds = new Set(enrollmentData.filter(e => e.student_id === studentId).map(e => e.class_id));
-    availableClasses = availableClasses.filter(c => enrolledClassIds.has(c.class_id));
-  } else if (isTeacher && user?.staff_id) {
-    const myClassIds = new Set<string>();
-    classAssignmentData.filter(ca => ca.teacher_id === user.staff_id).forEach(ca => myClassIds.add(ca.class_id));
-    centerClassData.filter(c => c.teacher_id === user.staff_id).forEach(c => myClassIds.add(c.class_id));
+  if (isTeacher || isTA) {
+    const myClassIds = getStaffAssignedClassIds(user);
     const enrolledIds = new Set(enrollmentData.filter(e => myClassIds.has(e.class_id)).map(e => e.student_id));
     availableStudents = availableStudents.filter(s => enrolledIds.has(s.student_id));
   } else if (isTA && user?.staff_id) {
@@ -718,7 +1162,9 @@ export function renderSupportPage(): string {
   // Counts for popular issues
   const baseTicketsForCat = isStudent
     ? ticketData.filter(t => t.student_id === (state.currentStudentView || user?.staff_id))
-    : ticketData;
+    : (isTeacher || isTA)
+      ? getBaseTicketsForStaff(user)
+      : ticketData;
 
   const countAll = baseTicketsForCat.length;
   const countAttendance = baseTicketsForCat.filter(t => t.category === 'attendance').length;
@@ -727,8 +1173,110 @@ export function renderSupportPage(): string {
   const countSchedule = baseTicketsForCat.filter(t => t.category === 'schedule').length;
   const countOther = baseTicketsForCat.filter(t => t.category === 'other').length;
 
+  if (isStudent) {
+    return `
+      <div class="support-page-container" style="background:#F8F6FF;min-height:calc(100vh - 72px);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+        <!-- Header tím tối giản cho Học viên -->
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;flex-wrap:wrap;gap:12px">
+          <div>
+            <h1 style="font-size:26px;font-weight:800;color:#2D2824;margin:0 0 4px 0;letter-spacing:-0.02em;display:flex;align-items:center;gap:10px">
+              <span>💬</span>
+              <span>Hỗ trợ &amp; Tin nhắn Học tập</span>
+            </h1>
+            <div style="font-size:13.5px;color:#736B7C;font-weight:500">
+              Trao đổi trực tiếp theo từng chủ đề với Giáo viên và Trợ giảng lớp của bạn.
+            </div>
+          </div>
+
+          <button 
+            id="btn-open-new-chat" 
+            class="btn-open-new-chat"
+            style="background:#6C47D9;color:#FFFFFF;border:none;border-radius:99px;font-weight:700;padding:10px 22px;font-size:13.5px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;box-shadow:0 4px 14px rgba(108,71,217,0.28);transition:all 0.15s ease"
+            title="Tạo một chủ đề hoặc câu hỏi hỗ trợ mới"
+          >
+            <span style="font-size:16px;line-height:1">+</span>
+            <span>Mở chủ đề hỏi mới</span>
+          </button>
+        </div>
+
+        <!-- Khung Messenger 2 cột đồng bộ giao diện Tím -->
+        <div 
+          id="messenger-container"
+          class="support-messenger-container"
+          style="border:1.5px solid #E8E2F8;border-radius:24px;box-shadow:0 4px 20px rgba(108,71,217,0.06)"
+        >
+          <!-- Cột Trái: Danh sách hội thoại của riêng học viên -->
+          <div class="support-thread-list" style="border-right:1.5px solid #E8E2F8;background:#FAF8FF">
+            <div style="padding:14px 16px;border-bottom:1px solid #E8E2F8;display:flex;flex-direction:column;gap:10px">
+              <div style="display:flex;align-items:center;justify-content:space-between">
+                <span style="font-size:14px;font-weight:800;color:#2D2824">Hộp thư của bạn</span>
+                <span style="font-size:11px;font-weight:700;background:#F3EFFF;color:#6C47D9;padding:2px 8px;border-radius:99px">
+                  ${tickets.length}
+                </span>
+              </div>
+
+              <div style="position:relative">
+                <input 
+                  type="text" 
+                  id="support-search-input"
+                  value="${searchKeyword}"
+                  placeholder="Tìm kiếm tin nhắn hoặc chủ đề..." 
+                  style="width:100%;height:36px;padding:0 12px 0 32px;background:#FFFFFF;border:1px solid #E8E2F8;border-radius:10px;font-size:12.5px;color:#2D2824;outline:none;box-sizing:border-box"
+                />
+                <span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:#9E968D;font-size:12px">🔍</span>
+              </div>
+
+              <!-- Pills lọc trạng thái gọn nhẹ -->
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                ${[
+                  { key: 'all', label: `Tất cả (${kpis.total})` },
+                  { key: 'new', label: `Chờ phản hồi (${kpis.waiting})` },
+                  { key: 'in_progress', label: `Đang trao đổi (${kpis.inProgress})` },
+                  { key: 'resolved', label: `Đã giải quyết (${kpis.resolved})` },
+                ].map(tab => {
+                  const isTabActive = activeStatusFilter === tab.key;
+                  return `
+                    <button
+                      type="button"
+                      class="dash-kpi-card ${isTabActive ? 'active' : ''}"
+                      data-status="${tab.key}"
+                      style="
+                        border-radius:99px;
+                        padding:4px 10px;
+                        font-size:11.5px;
+                        font-weight:700;
+                        cursor:pointer;
+                        border:1px solid ${isTabActive ? '#6C47D9' : '#E8E2F8'};
+                        background:${isTabActive ? '#6C47D9' : '#FFFFFF'};
+                        color:${isTabActive ? '#FFFFFF' : '#736B7C'};
+                        transition:all 0.15s ease;
+                      "
+                    >
+                      ${tab.label}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <div id="conversation-list-container" style="flex:1;overflow-y:auto">
+              ${renderConversationCards(tickets)}
+            </div>
+          </div>
+
+          <!-- Cột Phải: Khung Trò Chuyện -->
+          <div id="messenger-pane-wrapper" style="flex:1;display:flex;flex-direction:column;min-width:0">
+            ${renderMessengerPane(activeTicket)}
+          </div>
+        </div>
+
+        <div id="support-modal-container"></div>
+      </div>
+    `;
+  }
+
   return `
-    <div class="support-page-container" style="background:#FAF7F2;min-height:calc(100vh - 72px);margin:-24px;padding:28px 36px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+    <div class="support-page-container" style="background:#FAF7F2;min-height:calc(100vh - 72px);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
       
       <!-- 1. Header Trang đồng nhất Bento Warm Minimalist -->
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;flex-wrap:wrap;gap:12px">
@@ -752,8 +1300,8 @@ export function renderSupportPage(): string {
         </button>
       </div>
 
-      <!-- 2. Hàng 4 Thẻ KPI Clickable (Click được để lọc nhanh) -->
-      <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:16px;margin-bottom:20px">
+      <!-- 2. Hàng 4 Thẻ KPI Clickable (Responsive 4 -> 2 -> 1 cột) -->
+      <div class="support-kpi-grid">
         
         <!-- Thẻ 1: Tổng cuộc trò chuyện -->
         <div 
@@ -805,11 +1353,18 @@ export function renderSupportPage(): string {
             <div style="font-size:32px;font-weight:900;color:#DC2626;line-height:1">
               ${kpis.waiting}
             </div>
-            ${activeStatusFilter === 'new' ? `
-              <span style="font-size:11px;font-weight:700;color:#DC2626;background:#FEE2E2;padding:2px 8px;border-radius:12px;border:1px solid #FECACA">
-                ● Đang lọc
-              </span>
-            ` : ''}
+            <div style="display:flex;align-items:center;gap:6px">
+              ${kpis.urgent > 0 ? `
+                <span style="font-size:11px;font-weight:800;color:#C2410C;background:#FFF7ED;padding:2px 8px;border-radius:12px;border:1px solid #FED7AA" title="Các yêu cầu đã chờ từ 4 giờ hoạt động trở lên (cần phản hồi gấp trong SLA 12h)">
+                  🔥 ${kpis.urgent} Gấp
+                </span>
+              ` : ''}
+              ${activeStatusFilter === 'new' ? `
+                <span style="font-size:11px;font-weight:700;color:#DC2626;background:#FEE2E2;padding:2px 8px;border-radius:12px;border:1px solid #FECACA">
+                  ● Đang lọc
+                </span>
+              ` : ''}
+            </div>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;color:${activeStatusFilter === 'new' ? '#DC2626' : '#7F7A72'}">
             <span>Chờ phản hồi</span>
@@ -893,7 +1448,7 @@ export function renderSupportPage(): string {
               id="support-search-input"
               value="${searchKeyword}"
               placeholder="${isStudent ? 'Tìm kiếm nội dung tin nhắn hoặc chủ đề trao đổi...' : 'Tìm theo tên học viên, mã HV hoặc nội dung tin nhắn...'}" 
-              style="width:100%;height:38px;padding:0 14px 0 34px;background:#FAF7F2;border:1px solid #EAE4D8;border-radius:10px;font-size:13px;color:#2D2824;outline:none"
+              style="width:100%;height:38px;padding:0 14px 0 34px;background:#FAF7F2;border:1px solid #EAE4D8;border-radius:10px;font-size:13px;color:#2D2824;outline:none;box-sizing:border-box"
             />
             <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:#9E968D;font-size:13px">🔍</span>
           </div>
@@ -931,8 +1486,22 @@ export function renderSupportPage(): string {
           ` : ''}
         </div>
 
-        <!-- Hàng 2: Vấn đề gặp nhiều (Popular Issue Pills with Counts) -->
-        <div style="display:flex;align-items:center;gap:8px;overflow-x:auto;padding-bottom:2px">
+        <!-- Hàng 2: Vấn đề gặp nhiều & Mục Gấp (SLA 4h/12h) -->
+        <div class="support-filter-pills">
+          ${!isStudent ? `
+            <button 
+              class="btn-status-quick-urgent ${activeStatusFilter === 'urgent' ? 'active' : ''}" 
+              type="button"
+              title="Lọc nhanh các tin nhắn Gấp (đã chờ từ 4h hoặc sắp/quá hạn SLA 12h theo giờ 7h-21h)"
+              style="${activeStatusFilter === 'urgent' 
+                ? 'background:#EA580C;border:1.5px solid #C2410C;color:#FFFFFF;font-weight:800;box-shadow:0 2px 8px rgba(234,88,12,0.25);' 
+                : (kpis.urgent > 0 ? 'background:#FFF7ED;border:1.5px solid #FDBA74;color:#C2410C;font-weight:800;' : 'background:#FAF7F2;border:1px solid #EAE4D8;color:#7F7A72;font-weight:600;')}border-radius:99px;padding:5px 14px;font-size:12.5px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;flex-shrink:0"
+            >
+              <span>🔥</span>
+              <span>Gấp · SLA (${kpis.urgent})</span>
+            </button>
+            <span style="width:1px;height:18px;background:#EAE4D8;flex-shrink:0"></span>
+          ` : ''}
           <span style="font-size:12px;font-weight:700;color:#7F7A72;flex-shrink:0">Vấn đề gặp nhiều:</span>
           
           <button 
@@ -998,29 +1567,20 @@ export function renderSupportPage(): string {
 
       </div>
 
-      <!-- 4. Giao diện 2 Cột chuẩn Messenger (Messenger-style Dual-Pane Layout) -->
+      <!-- 4. Giao diện 2 Cột chuẩn Messenger (Responsive Dual-Pane Layout) -->
       <div 
         id="messenger-container"
-        style="
-          background:#FFFFFF;
-          border:1px solid #EAE4D8;
-          border-radius:20px;
-          height:calc(100vh - 290px);
-          min-height:580px;
-          display:flex;
-          overflow:hidden;
-          box-shadow:0 4px 20px rgba(45,40,36,0.03);
-        "
+        class="support-messenger-container"
       >
-        <!-- Cột Trái: Danh sách cuộc trò chuyện (~380px) -->
-        <div style="width:380px;flex-shrink:0;border-right:1px solid #EAE4D8;display:flex;flex-direction:column;background:#FFFDFB">
+        <!-- Cột Trái: Danh sách cuộc trò chuyện -->
+        <div class="support-thread-list">
           <!-- Header danh sách -->
           <div style="padding:14px 18px;border-bottom:1px solid #EAE4D8;display:flex;align-items:center;justify-content:space-between">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
               <span style="font-size:14px;font-weight:800;color:#2D2824">Hộp thư học viên</span>
               ${activeStatusFilter !== 'all' ? `
-                <span style="font-size:11px;font-weight:700;background:${activeStatusFilter === 'new' ? '#FEE2E2' : activeStatusFilter === 'in_progress' ? '#FEF3C7' : '#DCFCE7'};color:${activeStatusFilter === 'new' ? '#DC2626' : activeStatusFilter === 'in_progress' ? '#D97706' : '#166534'};padding:1px 8px;border-radius:10px">
-                  ${activeStatusFilter === 'new' ? 'Chờ phản hồi' : activeStatusFilter === 'in_progress' ? 'Đang trao đổi' : 'Đã giải quyết'}
+                <span style="font-size:11px;font-weight:700;background:${activeStatusFilter === 'urgent' ? '#FFF7ED' : activeStatusFilter === 'new' ? '#FEE2E2' : activeStatusFilter === 'in_progress' ? '#FEF3C7' : '#DCFCE7'};color:${activeStatusFilter === 'urgent' ? '#C2410C' : activeStatusFilter === 'new' ? '#DC2626' : activeStatusFilter === 'in_progress' ? '#D97706' : '#166534'};padding:1px 8px;border-radius:10px">
+                  ${activeStatusFilter === 'urgent' ? '🔥 Gấp (SLA)' : activeStatusFilter === 'new' ? 'Chờ phản hồi' : activeStatusFilter === 'in_progress' ? 'Đang trao đổi' : 'Đã giải quyết'}
                 </span>
               ` : ''}
               <span style="font-size:11px;font-weight:700;background:#F5E6E4;color:#A93226;padding:1px 7px;border-radius:99px">
@@ -1132,7 +1692,16 @@ export function initSupportPage(): void {
     reRenderSupportPage();
   });
 
-  // 5. Popular category filters
+  // 5. Popular category filters & Urgent SLA filter
+  document.querySelectorAll<HTMLButtonElement>('.btn-status-quick-urgent').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeStatusFilter = activeStatusFilter === 'urgent' ? 'all' : 'urgent';
+      const filtered = getFilteredTickets();
+      activeTicketId = filtered.length > 0 ? filtered[0].ticket_id : null;
+      reRenderSupportPage();
+    });
+  });
+
   document.querySelectorAll<HTMLButtonElement>('.btn-cat-filter').forEach(btn => {
     btn.addEventListener('click', () => {
       const cat = btn.dataset.cat;
@@ -1154,9 +1723,103 @@ export function initSupportPage(): void {
 
   // 8. Auto-scroll messenger body to bottom
   scrollMessengerToBottom();
+
+  // 9. Background sync tickets & messages from SQLite (+ 5s live polling while on #/support)
+  const syncTicketsFromDb = async () => {
+    if (isSyncingTicketsFromApi) return;
+    isSyncingTicketsFromApi = true;
+    try {
+      const dbTickets = await fetchTicketsApi();
+      if (!Array.isArray(dbTickets)) return;
+      let changed = false;
+      for (const dt of dbTickets) {
+        if (!dt?.ticket_id) continue;
+        const existing = ticketData.find(t => t.ticket_id === dt.ticket_id);
+        if (!existing) {
+          ticketData.unshift({
+            ticket_id: dt.ticket_id,
+            ticket_code: dt.ticket_code || dt.ticket_id,
+            student_id: dt.student_id,
+            class_id: dt.class_id || 'CLS_NN01',
+            category: dt.category || 'other',
+            title: dt.title || 'Yêu cầu hỗ trợ',
+            description: dt.description || '',
+            priority: dt.priority || 'medium',
+            status: dt.status || 'new',
+            assigned_to: dt.assigned_to || 'STF003',
+            created_at: dt.created_at || new Date().toISOString(),
+            first_response_at: dt.first_response_at,
+            resolved_at: dt.resolved_at,
+            sla_deadline: dt.sla_deadline || new Date().toISOString(),
+            is_sla_breached: Boolean(dt.is_sla_breached),
+            ...(dt.teacher_id ? { teacher_id: dt.teacher_id } : {}),
+            ...(dt.teaching_assistant_id ? { teaching_assistant_id: dt.teaching_assistant_id } : {}),
+          } as any);
+          changed = true;
+        } else if (dt.status && existing.status !== dt.status) {
+          existing.status = dt.status;
+          changed = true;
+        }
+        try {
+          const msgs = await fetchTicketMessagesApi(dt.ticket_id);
+          if (Array.isArray(msgs)) {
+            msgs.forEach((m: any) => {
+              if (m?.message_id && !messageData.some(em => em.message_id === m.message_id)) {
+                messageData.push({
+                  message_id: m.message_id,
+                  ticket_id: m.ticket_id || dt.ticket_id,
+                  sender_id: m.sender_id,
+                  sender_name: m.sender_name,
+                  sender_role: m.sender_role,
+                  content: m.content,
+                  sent_at: m.sent_at,
+                  is_internal_note: Boolean(m.is_internal_note),
+                });
+                changed = true;
+              }
+            });
+          }
+        } catch { /* ignore */ }
+      }
+      if (changed && window.location.hash.startsWith('#/support')) {
+        const activeInput = document.activeElement?.id;
+        const draftVal = (document.getElementById('messenger-reply-input') as HTMLTextAreaElement | null)?.value || '';
+        const container = document.getElementById('page-content');
+        if (container) {
+          container.innerHTML = renderSupportPage();
+          initSupportPage();
+          const newInput = document.getElementById('messenger-reply-input') as HTMLTextAreaElement | null;
+          if (newInput && draftVal) newInput.value = draftVal;
+          if (activeInput === 'messenger-reply-input') newInput?.focus();
+        }
+      }
+    } catch { /* ignore */ } finally {
+      isSyncingTicketsFromApi = false;
+    }
+  };
+
+  syncTicketsFromDb();
+  if (supportPollTimer !== null) {
+    window.clearInterval(supportPollTimer);
+    supportPollTimer = null;
+  }
+  supportPollTimer = window.setInterval(() => {
+    if (!window.location.hash.startsWith('#/support')) {
+      if (supportPollTimer !== null) {
+        window.clearInterval(supportPollTimer);
+        supportPollTimer = null;
+      }
+      return;
+    }
+    syncTicketsFromDb();
+  }, 5000);
 }
 
 function attachConversationCardEvents(): void {
+  const isStudentView = getState().currentUser?.role === 'student';
+  const activeBorder = isStudentView ? '#6C47D9' : '#A93226';
+  const activeBg = isStudentView ? '#F3EFFF' : '#FDF6F5';
+
   document.querySelectorAll<HTMLElement>('.conversation-card').forEach(card => {
     card.addEventListener('click', () => {
       const ticketId = card.dataset.ticketId;
@@ -1170,8 +1833,8 @@ function attachConversationCardEvents(): void {
           (c as HTMLElement).style.borderLeft = '4px solid transparent';
         });
         card.classList.add('active');
-        card.style.background = '#FDF6F5';
-        card.style.borderLeft = '4px solid #A93226';
+        card.style.background = activeBg;
+        card.style.borderLeft = `4px solid ${activeBorder}`;
 
         // Re-render right pane
         const activeTicket = ticketData.find(t => t.ticket_id === activeTicketId);
@@ -1209,6 +1872,12 @@ function attachMessengerPaneEvents(): void {
         replyInput.focus();
       }
     });
+  });
+
+  // Open new chat button inside messenger pane (if any)
+  document.querySelectorAll('.btn-open-new-chat').forEach(btn => {
+    btn.removeEventListener('click', openNewConversationModal);
+    btn.addEventListener('click', openNewConversationModal);
   });
 
   // Action buttons: Resolve ticket
@@ -1274,13 +1943,14 @@ function sendMessengerReply(): void {
   const isStudent = user?.role === 'student';
   const isInternal = isStudent ? false : (isInternalCheck?.checked || false);
 
+  const currentStudentId = state.currentStudentView || user?.staff_id || 'SV001';
   const newMsgId = `MSG${String(messageData.length + 1).padStart(3, '0')}`;
   const newMsg: SupportMessage = {
     message_id: newMsgId,
     ticket_id: activeTicketId,
-    sender_id: user?.staff_id || 'STF003',
-    sender_name: user?.full_name || 'Giáo viên',
-    sender_role: user?.role || 'teacher',
+    sender_id: isStudent ? currentStudentId : (user?.staff_id || 'STF003'),
+    sender_name: isStudent ? (user?.full_name || getStudentName(currentStudentId)) : (user?.full_name || 'Giáo viên'),
+    sender_role: isStudent ? 'student' : (user?.role || 'teacher'),
     content: content,
     sent_at: new Date().toISOString(),
     is_internal_note: isInternal,
@@ -1288,36 +1958,49 @@ function sendMessengerReply(): void {
 
   messageData.push(newMsg);
 
-  // Update ticket status
-  if (ticket.status === 'new') {
-    ticket.status = isStudent ? 'new' : 'in_progress';
-  }
-  if (!ticket.first_response_at && !isStudent) {
-    ticket.first_response_at = new Date().toISOString();
+  replyTicketApi(activeTicketId, {
+    sender_id: newMsg.sender_id,
+    sender_name: newMsg.sender_name,
+    sender_role: newMsg.sender_role,
+    content: newMsg.content,
+    is_internal_note: isInternal,
+    student_id: ticket.student_id,
+    class_id: ticket.class_id,
+    title: ticket.title,
+  }).catch(() => { });
+
+  // Update ticket status tightly based on sender role & message type
+  if (!isInternal) {
+    if (isStudent) {
+      // Học viên nhắn tin thì luôn đưa ticket về trạng thái cần giáo viên phản hồi ('new' hoặc 'reopened')
+      if (ticket.status === 'resolved' || ticket.status === 'closed') {
+        ticket.status = 'reopened';
+        ticket.reopen_count = (ticket.reopen_count || 0) + 1;
+        ticket.reopened_at = new Date().toISOString();
+      } else {
+        ticket.status = 'new';
+      }
+    } else {
+      // Staff replying moves ticket from "Chờ phản hồi" / "Gấp" (new/reopened) -> "Đang trao đổi" (in_progress)
+      if (ticket.status === 'new' || ticket.status === 'reopened') {
+        ticket.status = 'in_progress';
+      }
+      if (!ticket.first_response_at) {
+        ticket.first_response_at = new Date().toISOString();
+        const frtMins = calculateOperatingMinutesBetween(ticket.created_at, ticket.first_response_at);
+        ticket.is_sla_breached = frtMins > SLA_LIMIT_MINUTES;
+      }
+    }
   }
 
   // Clear inputs
   if (input) input.value = '';
   if (isInternalCheck) isInternalCheck.checked = false;
 
-  // Refresh thread
-  const messages = messageData.filter(m => m.ticket_id === activeTicketId && (!isStudent || !m.is_internal_note));
-  const bodyContainer = document.getElementById('messenger-body-container');
-  if (bodyContainer) {
-    // Append or replace messages
-    const bubblesHtml = renderMessageBubbles(messages, isStudent);
-    // Find the marker
-    const marker = `<span style="font-size:11px;font-weight:600;color:#9E968D;background:#EAE4D8;padding:2px 10px;border-radius:99px">Lịch sử trao đổi</span>`;
-    const parts = bodyContainer.innerHTML.split(marker);
-    if (parts.length >= 2) {
-      bodyContainer.innerHTML = parts[0] + marker + '</div>' + bubblesHtml;
-    } else {
-      bodyContainer.innerHTML = bubblesHtml;
-    }
-  }
-
-  scrollMessengerToBottom();
-  updateConversationList();
+  // Re-render so KPI cards, conversation badges, and messenger pane stay 100% in sync
+  reRenderSupportPage();
+  const nextInput = document.getElementById('messenger-reply-input') as HTMLTextAreaElement | null;
+  nextInput?.focus();
   showToast('Đã gửi tin nhắn thành công!', 'success');
 }
 
@@ -1348,7 +2031,7 @@ function reRenderSupportPage(): void {
 }
 
 // ============================================
-// Modal "+ Nhắn tin với học viên" (New Chat Modal)
+// Modal "+ Nhắn tin với học viên" / "+ Mở chủ đề hỏi mới" (New Chat Modal)
 // ============================================
 function openNewConversationModal(): void {
   const modalContainer = document.getElementById('support-modal-container');
@@ -1360,17 +2043,12 @@ function openNewConversationModal(): void {
   const currentStudentId = state.currentStudentView || user?.staff_id;
   const currentStudent = studentData.find(s => s.student_id === currentStudentId);
 
-  let availableClasses: Array<{ class_id: string; class_name: string }> = centerClassData.length > 0 ? centerClassData : classData;
+  const availableClasses = getAvailableClasses(user, currentStudentId || null);
   const isTeacher = user?.role === 'teacher';
   const isTA = user?.role === 'teaching_assistant';
   let availableStudents = studentData.filter(s => s.status === 'active');
-  if (isStudent && currentStudentId) {
-    const enrolledClassIds = new Set(enrollmentData.filter(e => e.student_id === currentStudentId).map(e => e.class_id));
-    availableClasses = availableClasses.filter(c => enrolledClassIds.has(c.class_id));
-  } else if (isTeacher && user?.staff_id) {
-    const myClassIds = new Set<string>();
-    classAssignmentData.filter(ca => ca.teacher_id === user.staff_id).forEach(ca => myClassIds.add(ca.class_id));
-    centerClassData.filter(c => c.teacher_id === user.staff_id).forEach(c => myClassIds.add(c.class_id));
+  if (isTeacher || isTA) {
+    const myClassIds = getStaffAssignedClassIds(user);
     const enrolledIds = new Set(enrollmentData.filter(e => myClassIds.has(e.class_id)).map(e => e.student_id));
     availableStudents = availableStudents.filter(s => enrolledIds.has(s.student_id));
   } else if (isTA && user?.staff_id) {
@@ -1380,21 +2058,29 @@ function openNewConversationModal(): void {
     availableStudents = availableStudents.filter(s => enrolledIds.has(s.student_id));
   }
 
+  const initialClassId = availableClasses[0]?.class_id || 'CLS_NN01';
+  const initialStaff = getClassStaff(initialClassId);
+
   modalContainer.innerHTML = `
     <div 
       id="new-chat-backdrop" 
       style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(45,40,36,0.5);display:flex;align-items:center;justify-content:center;z-index:99999;padding:20px"
     >
       <div 
-        style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:24px;width:100%;max-width:560px;box-shadow:0 20px 40px rgba(45,40,36,0.15);overflow:hidden;animation:fadeInUp 0.2s ease"
+        style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:24px;width:100%;max-width:580px;box-shadow:0 20px 40px rgba(45,40,36,0.15);overflow:hidden;animation:fadeInUp 0.2s ease"
       >
         <!-- Modal Header -->
         <div style="padding:20px 24px;border-bottom:1px solid #EAE4D8;background:#FFFDFB;display:flex;align-items:center;justify-content:space-between">
           <div style="display:flex;align-items:center;gap:10px">
             <span style="font-size:22px">💬</span>
-            <h3 style="font-size:17px;font-weight:800;color:#2D2824;margin:0">
-              ${isStudent ? 'Gửi yêu cầu hỗ trợ mới' : 'Bắt đầu cuộc trò chuyện với học viên'}
-            </h3>
+            <div>
+              <h3 style="font-size:17px;font-weight:800;color:#2D2824;margin:0">
+                ${isStudent ? 'Mở chủ đề hỗ trợ mới' : 'Bắt đầu cuộc trò chuyện với học viên'}
+              </h3>
+              <div style="font-size:12px;color:#7F7A72;margin-top:2px">
+                ${isStudent ? 'Gửi câu hỏi hoặc yêu cầu trực tiếp tới Giáo viên hoặc Trợ giảng lớp của em.' : 'Khởi tạo kênh trao đổi trực tiếp với học viên theo lớp học.'}
+              </div>
+            </div>
           </div>
           <button id="btn-close-new-chat-modal" style="background:none;border:none;font-size:20px;color:#7F7A72;cursor:pointer;padding:4px">
             ✕
@@ -1407,7 +2093,7 @@ function openNewConversationModal(): void {
           <!-- Field 1: Học viên -->
           <div>
             <label style="display:block;font-size:12.5px;font-weight:700;color:#2D2824;margin-bottom:6px">
-              Học viên nhận tin nhắn <span style="color:#A93226">*</span>
+              Học viên ${isStudent ? 'gửi câu hỏi' : 'nhận tin nhắn'} <span style="color:#A93226">*</span>
             </label>
             ${isStudent && currentStudent ? `
               <input type="hidden" id="modal-chat-student" value="${currentStudent.student_id}" />
@@ -1427,9 +2113,9 @@ function openNewConversationModal(): void {
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
             <div>
               <label style="display:block;font-size:12.5px;font-weight:700;color:#2D2824;margin-bottom:6px">
-                Lớp học liên quan <span style="color:#A93226">*</span>
+                Lớp học liên quan <span style="color:${isStudent ? '#6C47D9' : '#A93226'}">*</span>
               </label>
-              <select id="modal-chat-class" required style="width:100%;height:40px;padding:0 12px;background:#FAF7F2;border:1px solid #EAE4D8;border-radius:10px;font-size:13px;color:#2D2824;outline:none">
+              <select id="modal-chat-class" required style="width:100%;height:40px;padding:0 12px;background:#FAF7F2;border:1px solid ${isStudent ? '#D8CFF7' : '#EAE4D8'};border-radius:10px;font-size:13px;color:#2D2824;outline:none">
                 ${availableClasses.map(c => `
                   <option value="${c.class_id}">${c.class_name}</option>
                 `).join('')}
@@ -1438,34 +2124,61 @@ function openNewConversationModal(): void {
 
             <div>
               <label style="display:block;font-size:12.5px;font-weight:700;color:#2D2824;margin-bottom:6px">
-                Vấn đề / Chủ đề <span style="color:#A93226">*</span>
+                Vấn đề / Chủ đề <span style="color:${isStudent ? '#6C47D9' : '#A93226'}">*</span>
               </label>
               <select id="modal-chat-category" required style="width:100%;height:40px;padding:0 12px;background:#FAF7F2;border:1px solid #EAE4D8;border-radius:10px;font-size:13px;color:#2D2824;outline:none">
-                <option value="attendance">Xin nghỉ học & Học bù</option>
-                <option value="assignment" selected>Bài tập & Chấm điểm</option>
-                <option value="lesson">Hỏi bài & Ngữ pháp</option>
-                <option value="score">Điểm số & Đánh giá</option>
-                <option value="schedule">Lịch học & Đổi ca</option>
-                <option value="other">Học phí & Tài liệu</option>
+                <option value="attendance">Xin nghỉ học &amp; Học bù</option>
+                <option value="assignment" selected>Bài tập &amp; Chấm điểm</option>
+                <option value="lesson">Hỏi bài &amp; Ngữ pháp</option>
+                <option value="score">Điểm số &amp; Đánh giá</option>
+                <option value="schedule">Lịch học &amp; Đổi ca</option>
+                <option value="other">Học phí &amp; Tài liệu</option>
               </select>
             </div>
           </div>
 
-          <!-- Field 3: Tiêu đề cuộc trò chuyện -->
+          <!-- Field 3: Người nhận hỗ trợ (Dành cho Học viên) -->
+          ${isStudent ? `
+            <div>
+              <label style="display:block;font-size:12.5px;font-weight:700;color:#2D2824;margin-bottom:6px">
+                Người nhận hỗ trợ (Gửi tới ai?) <span style="color:#6C47D9">*</span>
+              </label>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px" id="modal-recipient-container">
+                <label id="lbl-rec-teacher" style="display:flex;align-items:flex-start;gap:10px;padding:12px;border:1.5px solid #6C47D9;background:#F3EFFF;border-radius:12px;cursor:pointer;transition:all 0.15s ease">
+                  <input type="radio" name="modal-chat-recipient" id="rec-radio-teacher" value="${initialStaff.teacher.staff_id}" checked style="margin-top:2px;accent-color:#6C47D9;cursor:pointer" />
+                  <div style="min-width:0">
+                    <div style="font-size:13px;font-weight:700;color:#2D2824" id="rec-teacher-name">👨‍🏫 ${initialStaff.teacher.full_name}</div>
+                    <div style="font-size:11px;font-weight:700;color:#6C47D9;margin-top:1px">Giáo viên bộ môn</div>
+                    <div style="font-size:11px;color:#736B7C;margin-top:3px;line-height:1.3">Hỏi bài học, ngữ pháp, bài tập &amp; điểm số</div>
+                  </div>
+                </label>
+                <label id="lbl-rec-ta" style="display:flex;align-items:flex-start;gap:10px;padding:12px;border:1.5px solid #EAE4D8;background:#FFFFFF;border-radius:12px;cursor:pointer;transition:all 0.15s ease">
+                  <input type="radio" name="modal-chat-recipient" id="rec-radio-ta" value="${initialStaff.ta.staff_id}" style="margin-top:2px;accent-color:#6C47D9;cursor:pointer" />
+                  <div style="min-width:0">
+                    <div style="font-size:13px;font-weight:700;color:#2D2824" id="rec-ta-name">🧑‍💼 ${initialStaff.ta.full_name}</div>
+                    <div style="font-size:11px;font-weight:700;color:#2563EB;margin-top:1px">Trợ giảng lớp học</div>
+                    <div style="font-size:11px;color:#736B7C;margin-top:3px;line-height:1.3">Xin nghỉ học, học bù, điểm danh, tài liệu</div>
+                  </div>
+                </label>
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- Field 4: Tiêu đề cuộc trò chuyện -->
           <div>
             <label style="display:block;font-size:12.5px;font-weight:700;color:#2D2824;margin-bottom:6px">
-              Tiêu đề cuộc trò chuyện <span style="color:#A93226">*</span>
+              Tiêu đề chủ đề câu hỏi <span style="color:#A93226">*</span>
             </label>
             <input 
               type="text" 
               id="modal-chat-title" 
-              placeholder="VD: Nhắc nhở nộp bài Writing Task 1, Hướng dẫn phát âm..." 
+              placeholder="${isStudent ? 'VD: Xin nghỉ học buổi 4 ngày 02/12, Giải thích câu 3 phần Reading...' : 'VD: Nhắc nhở nộp bài Writing Task 1, Hướng dẫn phát âm...'}" 
               required
               style="width:100%;height:40px;padding:0 12px;background:#FAF7F2;border:1px solid #EAE4D8;border-radius:10px;font-size:13px;color:#2D2824;outline:none"
             />
           </div>
 
-          <!-- Field 4: Nội dung tin nhắn đầu tiên -->
+          <!-- Field 5: Nội dung tin nhắn đầu tiên -->
           <div>
             <label style="display:block;font-size:12.5px;font-weight:700;color:#2D2824;margin-bottom:6px">
               ${isStudent ? 'Nội dung tin nhắn / câu hỏi gửi Thầy Cô' : 'Nội dung tin nhắn gửi tới học viên'} <span style="color:#A93226">*</span>
@@ -1489,9 +2202,9 @@ function openNewConversationModal(): void {
             </button>
             <button 
               type="submit"
-              style="background:#A93226;color:#FFFFFF;border:none;border-radius:99px;padding:8px 22px;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 2px 8px rgba(169,50,38,0.2)"
+              style="background:${isStudent ? '#6C47D9' : '#A93226'};color:#FFFFFF;border:none;border-radius:99px;padding:8px 22px;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 2px 8px ${isStudent ? 'rgba(108,71,217,0.25)' : 'rgba(169,50,38,0.2)'}"
             >
-              ${isStudent ? 'Gửi yêu cầu ngay' : 'Bắt đầu cuộc trò chuyện'}
+              ${isStudent ? 'Gửi câu hỏi ngay' : 'Bắt đầu cuộc trò chuyện'}
             </button>
           </div>
 
@@ -1508,6 +2221,62 @@ function openNewConversationModal(): void {
     if (e.target === document.getElementById('new-chat-backdrop')) closeModal();
   });
 
+  // Dynamic recipient switching in modal for student
+  if (isStudent) {
+    const classSelect = document.getElementById('modal-chat-class') as HTMLSelectElement | null;
+    const categorySelect = document.getElementById('modal-chat-category') as HTMLSelectElement | null;
+
+    const selectRecipient = (target: 'teacher' | 'ta') => {
+      const radioTeacher = document.getElementById('rec-radio-teacher') as HTMLInputElement | null;
+      const radioTa = document.getElementById('rec-radio-ta') as HTMLInputElement | null;
+      const lblTeacher = document.getElementById('lbl-rec-teacher');
+      const lblTa = document.getElementById('lbl-rec-ta');
+      if (target === 'teacher') {
+        if (radioTeacher) radioTeacher.checked = true;
+        if (lblTeacher) {
+          lblTeacher.style.borderColor = '#6C47D9';
+          lblTeacher.style.background = '#F3EFFF';
+        }
+        if (lblTa) {
+          lblTa.style.borderColor = '#EAE4D8';
+          lblTa.style.background = '#FFFFFF';
+        }
+      } else {
+        if (radioTa) radioTa.checked = true;
+        if (lblTa) {
+          lblTa.style.borderColor = '#2563EB';
+          lblTa.style.background = '#EFF6FF';
+        }
+        if (lblTeacher) {
+          lblTeacher.style.borderColor = '#EAE4D8';
+          lblTeacher.style.background = '#FFFFFF';
+        }
+      }
+    };
+
+    document.getElementById('lbl-rec-teacher')?.addEventListener('click', () => selectRecipient('teacher'));
+    document.getElementById('lbl-rec-ta')?.addEventListener('click', () => selectRecipient('ta'));
+
+    classSelect?.addEventListener('change', () => {
+      const selectedClassId = classSelect.value;
+      const staff = getClassStaff(selectedClassId);
+      const recTeacherName = document.getElementById('rec-teacher-name');
+      const recTaName = document.getElementById('rec-ta-name');
+      const recRadioTeacher = document.getElementById('rec-radio-teacher') as HTMLInputElement | null;
+      const recRadioTa = document.getElementById('rec-radio-ta') as HTMLInputElement | null;
+      if (recTeacherName) recTeacherName.innerHTML = `👨‍🏫 ${staff.teacher.full_name}`;
+      if (recTaName) recTaName.innerHTML = `🧑‍💼 ${staff.ta.full_name}`;
+      if (recRadioTeacher) recRadioTeacher.value = staff.teacher.staff_id;
+      if (recRadioTa) recRadioTa.value = staff.ta.staff_id;
+    });
+
+    categorySelect?.addEventListener('change', () => {
+      const cat = categorySelect.value;
+      const isTaCat = cat === 'attendance' || cat === 'schedule' || cat === 'other';
+      selectRecipient(isTaCat ? 'ta' : 'teacher');
+    });
+  }
+
   // Submit form handler
   const form = document.getElementById('new-chat-form') as HTMLFormElement | null;
   form?.addEventListener('submit', (e) => {
@@ -1521,10 +2290,21 @@ function openNewConversationModal(): void {
     if (!title || !content) return;
 
     const now = new Date();
-    const deadline = new Date(now.getTime() + 24 * 3600000);
+    const deadline = addOperatingHours(now.toISOString(), 12);
     const nextTicketNum = ticketData.length + 1;
     const newTicketId = `TK${String(nextTicketNum).padStart(3, '0')}`;
     const newTicketCode = `SUP-2026-${String(nextTicketNum).padStart(3, '0')}`;
+
+    let targetStaffId = classAssignmentData.find(ca => ca.class_id === classId)?.teacher_id
+      || centerClassData.find(c => c.class_id === classId)?.teacher_id
+      || (classId.includes('003') || classId.includes('005') ? 'STF004' : 'STF003');
+
+    if (isStudent) {
+      const checkedRadio = document.querySelector('input[name="modal-chat-recipient"]:checked') as HTMLInputElement | null;
+      if (checkedRadio && checkedRadio.value) {
+        targetStaffId = checkedRadio.value;
+      }
+    }
 
     const newTicket: SupportTicket = {
       ticket_id: newTicketId,
@@ -1535,10 +2315,10 @@ function openNewConversationModal(): void {
       title: title,
       description: content,
       priority: 'medium',
-      status: 'in_progress',
-      assigned_to: user?.staff_id || 'STF003',
+      status: isStudent ? 'new' : 'in_progress',
+      assigned_to: targetStaffId,
       created_at: now.toISOString(),
-      first_response_at: now.toISOString(),
+      first_response_at: isStudent ? undefined : now.toISOString(),
       sla_deadline: deadline.toISOString(),
       is_sla_breached: false,
     };
@@ -1548,9 +2328,9 @@ function openNewConversationModal(): void {
     const newMsg: SupportMessage = {
       message_id: newMsgId,
       ticket_id: newTicketId,
-      sender_id: user?.staff_id || (isStudent ? studentId : 'STF003'),
-      sender_name: user?.full_name || (isStudent ? getStudentName(studentId) : 'Giáo viên'),
-      sender_role: user?.role || (isStudent ? 'student' : 'teacher'),
+      sender_id: isStudent ? studentId : (user?.staff_id || 'STF003'),
+      sender_name: isStudent ? (user?.full_name || getStudentName(studentId)) : (user?.full_name || 'Giáo viên'),
+      sender_role: isStudent ? 'student' : (user?.role || 'teacher'),
       content: content,
       sent_at: now.toISOString(),
       is_internal_note: false,
@@ -1559,9 +2339,32 @@ function openNewConversationModal(): void {
     ticketData.unshift(newTicket);
     messageData.push(newMsg);
 
+    createTicketApi({
+      ticket_id: newTicketId,
+      student_id: studentId,
+      class_id: classId,
+      category: category,
+      title: title,
+      description: content,
+      priority: 'medium',
+      assigned_to: targetStaffId,
+      sender_id: newMsg.sender_id,
+      sender_name: newMsg.sender_name,
+      sender_role: newMsg.sender_role,
+    }).then(apiRes => {
+      if (apiRes?.ticket_id && apiRes.ticket_id !== newTicket.ticket_id) {
+        const oldId = newTicket.ticket_id;
+        newTicket.ticket_id = apiRes.ticket_id;
+        newTicket.ticket_code = apiRes.ticket_code || newTicket.ticket_code;
+        newMsg.ticket_id = apiRes.ticket_id;
+        if (activeTicketId === oldId) activeTicketId = apiRes.ticket_id;
+      }
+    }).catch(() => { });
+
     activeTicketId = newTicketId;
     closeModal();
     reRenderSupportPage();
-    showToast(isStudent ? 'Đã gửi câu hỏi / yêu cầu hỗ trợ thành công!' : `Đã bắt đầu cuộc trò chuyện mới với ${getStudentName(studentId)}!`, 'success');
+    const recipientStaff = getStaffInfo(targetStaffId);
+    showToast(isStudent ? `Đã gửi chủ đề mới tới ${recipientStaff.name} (${recipientStaff.roleLabel}) thành công!` : `Đã bắt đầu cuộc trò chuyện mới với ${getStudentName(studentId)}!`, 'success');
   });
 }

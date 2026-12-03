@@ -22,12 +22,12 @@ import { createCenterClassApi } from '../api.ts';
 import {
   formatDate,
   formatPercent,
-  showToast
+  showToast,
+  generateUniqueClassCode
 } from '../utils.ts';
 
 // State nội bộ phân hệ Lớp học & Tiến độ
 let currentMainTab: 'classes' | 'progress' = 'classes';
-let activeClassTypeFilter: 'all' | CenterClassType = 'all';
 
 // State bộ lọc tab Tiến độ
 let progressSearchKeyword = '';
@@ -37,29 +37,6 @@ let progressTrendFilter: 'all' | 'up' | 'stable' | 'down' = 'all';
 
 // Cached classes accessible by the current user
 let userAccessibleClasses: CenterClassItem[] = [];
-
-const CLASS_TYPE_LABELS: Record<CenterClassType, { label: string; desc: string; badgeStyle: string }> = {
-  regular: {
-    label: 'Lớp thường',
-    desc: 'Đủ tính năng: lịch buổi, điểm danh, bài tập, bảng điểm',
-    badgeStyle: 'background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE;',
-  },
-  self_study: {
-    label: 'Lớp tự học',
-    desc: 'Không có lịch buổi nên không điểm danh; mở sẵn toàn bộ bài để HV tự học, vẫn giao bài tập được',
-    badgeStyle: 'background:#FAF5FF;color:#7E22CE;border:1px solid #E9D5FF;',
-  },
-  communication: {
-    label: 'Lớp giao tiếp',
-    desc: 'Có lịch buổi nhưng không điểm danh, không bài tập — chỉ tập trung luyện nói',
-    badgeStyle: 'background:#F0FDF4;color:#15803D;border:1px solid #BBF7D0;',
-  },
-  trial: {
-    label: 'Lớp học thử',
-    desc: 'Học thử: tối đa 3 buổi, không bài tập, không phát mã lớp, tự lưu trữ ngay khi hết buổi',
-    badgeStyle: 'background:#FFFBEB;color:#B45309;border:1px solid #FDE68A;',
-  },
-};
 
 function getAvailableTeachers() {
   return staffData.filter(s => s.role === 'teacher' || s.role === 'admin');
@@ -186,7 +163,7 @@ export function renderClassesPage(): string {
 
   // Phân quyền dữ liệu chặt chẽ theo vai trò (RBAC):
   // - Admin / Quản lý: Xem toàn bộ các lớp học
-  // - Giảng viên: CHỈ hiển thị đúng các lớp mình được phân công giảng dạy
+  // - Giáo viên: CHỈ hiển thị đúng các lớp mình được phân công giảng dạy
   // - Trợ giảng: CHỈ hiển thị đúng các lớp mình được phân công trợ giảng
   const assignedClassIds = new Set<string>();
   if (isTeacher && staffId) {
@@ -229,14 +206,7 @@ export function renderClassesPage(): string {
   });
 
   const allClassesCount = userAccessibleClasses.length;
-  const regularCount = userAccessibleClasses.filter(c => c.class_type === 'regular').length;
-  const selfStudyCount = userAccessibleClasses.filter(c => c.class_type === 'self_study').length;
-  const commCount = userAccessibleClasses.filter(c => c.class_type === 'communication').length;
-  const trialCount = userAccessibleClasses.filter(c => c.class_type === 'trial').length;
-
-  const filteredClasses = activeClassTypeFilter === 'all'
-    ? userAccessibleClasses
-    : userAccessibleClasses.filter(c => c.class_type === activeClassTypeFilter);
+  const filteredClasses = userAccessibleClasses;
 
   // Dữ liệu tiến độ học viên
   const allProgressRows = getUnifiedProgressRows(isTeacher || isTA, assignedClassIds);
@@ -348,22 +318,10 @@ export function renderClassesPage(): string {
           </div>
         </div>
 
-        <!-- Hàng 5 nút lọc loại lớp bo tròn -->
+        <!-- Tổng số lớp học (không phân loại theo loại lớp) -->
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:22px;flex-wrap:wrap">
-          <button class="class-filter-pill ${activeClassTypeFilter === 'all' ? 'active' : ''}" data-filter="all" type="button" style="${getFilterBtnStyle(activeClassTypeFilter === 'all')}">
+          <button class="class-filter-pill active" data-filter="all" type="button" style="${getFilterBtnStyle(true)}">
             Tất cả (${allClassesCount})
-          </button>
-          <button class="class-filter-pill ${activeClassTypeFilter === 'regular' ? 'active' : ''}" data-filter="regular" type="button" style="${getFilterBtnStyle(activeClassTypeFilter === 'regular')}">
-            Lớp thường (${regularCount})
-          </button>
-          <button class="class-filter-pill ${activeClassTypeFilter === 'self_study' ? 'active' : ''}" data-filter="self_study" type="button" style="${getFilterBtnStyle(activeClassTypeFilter === 'self_study')}">
-            Lớp tự học (${selfStudyCount})
-          </button>
-          <button class="class-filter-pill ${activeClassTypeFilter === 'communication' ? 'active' : ''}" data-filter="communication" type="button" style="${getFilterBtnStyle(activeClassTypeFilter === 'communication')}">
-            Lớp giao tiếp (${commCount})
-          </button>
-          <button class="class-filter-pill ${activeClassTypeFilter === 'trial' ? 'active' : ''}" data-filter="trial" type="button" style="${getFilterBtnStyle(activeClassTypeFilter === 'trial')}">
-            Lớp học thử (${trialCount})
           </button>
         </div>
 
@@ -374,7 +332,6 @@ export function renderClassesPage(): string {
               Chưa có lớp học nào trong danh mục này.
             </div>
           ` : filteredClasses.map(c => {
-            const typeConf = CLASS_TYPE_LABELS[c.class_type] || CLASS_TYPE_LABELS.regular;
             const currentUnits = c.completed_sessions || 1;
             const totalUnits = c.total_sessions || 15;
             const percent = Math.min(100, Math.round((currentUnits / totalUnits) * 100)) || 7;
@@ -409,8 +366,8 @@ export function renderClassesPage(): string {
                     </div>
                   </div>
 
-                  <span style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:9999px;white-space:nowrap;${typeConf.badgeStyle}">
-                    ${typeConf.label}
+                  <span style="font-size:12px;font-weight:700;padding:4px 12px;border-radius:9999px;white-space:nowrap;${c.status === 'in_progress' ? 'background:#E2F6ED;color:#059669;' : c.status === 'upcoming' ? 'background:#FEF3C7;color:#92400E;' : 'background:#F3F4F6;color:#4B5563;'}">
+                    ${c.status === 'in_progress' ? 'Đang học' : c.status === 'upcoming' ? 'Sắp khai giảng' : 'Đã kết thúc'}
                   </span>
                 </div>
 
@@ -960,11 +917,24 @@ function renderCreateClassModal(): string {
             </label>
             <select id="create-course-select" required style="width:100%;height:42px;padding:0 14px;border:1px solid #EAE4D8;border-radius:12px;background:#FDFBF7;font-size:14px;color:#2D2824;outline:none">
               <option value="">— Chọn khóa học —</option>
-              ${courseCatalogData.map(c => `
+              ${(() => {
+                const mergedCourses = [...courseCatalogData];
+                classData.forEach(cls => {
+                  const cName = cls.class_name || cls.course_name;
+                  if (cName && !mergedCourses.some(item => item.course_name.toLowerCase() === cName.toLowerCase())) {
+                    mergedCourses.unshift({
+                      course_id: cls.class_id,
+                      course_name: cName,
+                      units_count: cls.lesson_count || cls.total_sessions || 24,
+                    });
+                  }
+                });
+                return mergedCourses.map(c => `
                 <option value="${c.course_id}" data-units="${c.units_count}" data-name="${c.course_name}">
                   ${c.course_name} (${c.units_count} Units)
                 </option>
-              `).join('')}
+              `).join('');
+              })()}
             </select>
           </div>
 
@@ -1012,29 +982,7 @@ function renderCreateClassModal(): string {
             />
           </div>
 
-          <!-- 5. Loại lớp (lưới 2x2) -->
-          <div>
-            <label style="display:block;font-size:13px;font-weight:700;color:#2D2824;margin-bottom:8px">
-              Loại lớp <span style="color:#A93226">*</span>
-            </label>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-              ${Object.entries(CLASS_TYPE_LABELS).map(([typeKey, item]) => `
-                <label 
-                  class="class-type-radio-label ${typeKey === 'regular' ? 'selected' : ''}" 
-                  data-type="${typeKey}" 
-                  style="border:1.5px solid ${typeKey === 'regular' ? '#A93226' : '#EAE4D8'};border-radius:12px;padding:12px 14px;cursor:pointer;background:${typeKey === 'regular' ? '#F5E6E4' : '#FFFFFF'};display:flex;flex-direction:column;gap:4px;transition:all 0.15s ease"
-                >
-                  <div style="display:flex;align-items:center;justify-content:space-between">
-                    <span style="font-size:13.5px;font-weight:700;color:${typeKey === 'regular' ? '#A93226' : '#2D2824'}">${item.label}</span>
-                    <input type="radio" name="class_type" value="${typeKey}" ${typeKey === 'regular' ? 'checked' : ''} style="accent-color:#A93226" />
-                  </div>
-                  <div style="font-size:11.5px;color:#7F7A72;line-height:1.35">${item.desc}</div>
-                </label>
-              `).join('')}
-            </div>
-          </div>
-
-          <!-- 6. Ngày khai giảng & Lịch học -->
+          <!-- 5. Ngày khai giảng & Lịch học -->
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
             <div>
               <label for="create-start-date" style="display:block;font-size:13px;font-weight:700;color:#2D2824;margin-bottom:6px">
@@ -1124,16 +1072,7 @@ export function initClassesPage(): void {
     });
   });
 
-  // 4. Filter Pills loại lớp
-  document.querySelectorAll<HTMLButtonElement>('.class-filter-pill').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const filter = btn.dataset.filter as 'all' | CenterClassType;
-      if (filter) {
-        activeClassTypeFilter = filter;
-        reRender();
-      }
-    });
-  });
+  // 4. Filter Pills (đã bỏ phân loại theo loại lớp)
 
   // 5. Tab Tiến độ: KPI Cards click để lọc nhanh
   document.querySelectorAll<HTMLElement>('.progress-kpi-card').forEach(card => {
@@ -1314,27 +1253,9 @@ export function initClassesPage(): void {
     }
   });
 
-  // Class Type radio cards
-  document.querySelectorAll<HTMLLabelElement>('.class-type-radio-label').forEach(label => {
-    label.addEventListener('click', () => {
-      document.querySelectorAll<HTMLLabelElement>('.class-type-radio-label').forEach(l => {
-        l.style.borderColor = '#EAE4D8';
-        l.style.background = '#FFFFFF';
-        const span = l.querySelector('span');
-        if (span) span.style.color = '#2D2824';
-      });
-      label.style.borderColor = '#A93226';
-      label.style.background = '#F5E6E4';
-      const span = label.querySelector('span');
-      if (span) span.style.color = '#A93226';
-      const radio = label.querySelector('input[type="radio"]') as HTMLInputElement;
-      if (radio) radio.checked = true;
-    });
-  });
-
   // Form Submit Tạo lớp học
   const createForm = document.getElementById('form-create-class');
-  createForm?.addEventListener('submit', (e) => {
+  createForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const courseOpt = courseSelect?.selectedOptions[0];
     const courseName = courseOpt?.dataset.name || 'IELTS Foundation 5.5';
@@ -1342,15 +1263,35 @@ export function initClassesPage(): void {
     const teacherSelect = document.getElementById('create-teacher-select') as HTMLSelectElement | null;
     const startDateInput = document.getElementById('create-start-date') as HTMLInputElement | null;
     const maxStudentsInput = document.getElementById('create-max-students') as HTMLInputElement | null;
-    const checkedType = document.querySelector('input[name="class_type"]:checked') as HTMLInputElement | null;
-
-    const classType = (checkedType?.value || 'regular') as CenterClassType;
+    const classType = 'regular' as CenterClassType;
     const teacherId = teacherSelect?.value || 'STF003';
     const teacherName = teacherSelect?.selectedOptions[0]?.dataset.name || 'Lê Minh Cường';
     const className = classNameInput?.value.trim() || `${courseName} — Lớp mới`;
 
-    const randomCode = classType === 'trial' ? '—' : Math.random().toString(36).substring(2, 8).toUpperCase();
-    const newClassId = `CLS_${Date.now()}`;
+    const existingCodes = [
+      ...centerClassData.map(c => c.class_code),
+      ...classData.map(c => c.class_code),
+    ];
+    let randomCode = generateUniqueClassCode(existingCodes);
+    let newClassId = `CLS_${Date.now()}`;
+    const startDate = startDateInput?.value || new Date().toISOString().split('T')[0];
+    const maxStudents = parseInt(maxStudentsInput?.value || '20', 10);
+
+    try {
+      const apiRes = await createCenterClassApi({
+        course_name: courseName,
+        class_name: className,
+        class_code: randomCode,
+        teacher_id: teacherId,
+        teacher_name: teacherName,
+        class_type: classType,
+        days_of_week: ['T2', 'T4', 'T6'],
+        start_date: startDate,
+        max_students: maxStudents,
+      });
+      if (apiRes?.class_id) newClassId = apiRes.class_id;
+      if (apiRes?.class_code) randomCode = apiRes.class_code;
+    } catch { /* fallback to local unique code */ }
 
     const newClassItem: CenterClassItem = {
       class_id: newClassId,
@@ -1359,11 +1300,11 @@ export function initClassesPage(): void {
       course_name: courseName,
       schedule: 'T2,T4,T6 - 19:30-21:30',
       status: 'in_progress',
-      start_date: startDateInput?.value || new Date().toISOString().split('T')[0],
+      start_date: startDate,
       total_sessions: 15,
       completed_sessions: 1,
-      max_students: parseInt(maxStudentsInput?.value || '20', 10),
-      current_students: 1,
+      max_students: maxStudents,
+      current_students: 0,
       class_type: classType,
       teacher_id: teacherId,
       teacher_name: teacherName,
@@ -1375,19 +1316,8 @@ export function initClassesPage(): void {
       generateSessionsForClass(newClassItem);
     }
 
-    createCenterClassApi({
-      course_name: courseName,
-      class_name: className,
-      teacher_id: teacherId,
-      teacher_name: teacherName,
-      class_type: classType,
-      days_of_week: ['T2', 'T4', 'T6'],
-      start_date: newClassItem.start_date,
-      max_students: newClassItem.max_students,
-    }).catch(() => {});
-
     closeCreateModal();
-    showToast(`Đã tạo thành công lớp học "${className}"!`, 'success');
+    showToast(`Đã tạo lớp "${className}" · Mã lớp tự động: ${randomCode}`, 'success');
     reRender();
   });
 }

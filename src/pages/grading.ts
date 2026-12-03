@@ -14,12 +14,15 @@ import {
   centerClassData, 
   classAssignmentData,
   gradeSubmissionLocal,
-  saveStudentAssignments
+  saveStudentAssignments,
+  syncStudentSubmissionsFromDbRows
 } from '../data.ts';
-import { submitGradeApi } from '../api.ts';
-import { showToast } from '../utils.ts';
+import { submitGradeApi, fetchGradingSubmissionsApi } from '../api.ts';
+import { showToast, renderCompletionLevelBadge } from '../utils.ts';
 import { updateBadgeUI } from '../main.ts';
-import type { StudentAssignment } from '../types.ts';
+import type { StudentAssignment, CompletionLevel } from '../types.ts';
+
+let lastSyncedTeacherId: string | null = null;
 
 type SubmissionFilterStatus = 'all' | 'submitted' | 'graded';
 
@@ -47,7 +50,7 @@ export function renderGradingPage(): string {
           <div style="font-size:52px;margin-bottom:16px">🔒</div>
           <h2 style="font-size:22px;font-weight:800;color:#2D2824;margin:0 0 10px 0">Truy cập bị từ chối (403 Forbidden)</h2>
           <p style="font-size:14px;color:#7F7A72;line-height:1.5;margin:0 0 24px 0">
-            Phân hệ <strong>Chấm bài</strong> chỉ dành riêng cho tài khoản Giảng viên / Trợ giảng để chấm điểm và nhận xét bài nộp của học viên thuộc các lớp mình phụ trách.
+            Phân hệ <strong>Chấm bài</strong> chỉ dành riêng cho tài khoản Giáo viên / Trợ giảng để chấm điểm và nhận xét bài nộp của học viên thuộc các lớp mình phụ trách.
           </p>
           <a href="#/dashboard" style="display:inline-block;background:#A93226;color:#FFFFFF;text-decoration:none;padding:12px 24px;border-radius:12px;font-weight:700;font-size:14px">
             Quay về Tổng quan
@@ -103,14 +106,9 @@ export function renderGradingPage(): string {
   // 3. Filter submissions of those assignments
   const allSubmissions = studentSubmissionData.filter(s => teacherAssignmentIds.has(s.assignment_id));
 
-  // Calculate KPIs
+  // Calculate counts for filter pills
   const pendingCount = allSubmissions.filter(s => s.status === 'submitted').length;
   const gradedTodayCount = allSubmissions.filter(s => s.status === 'graded').length;
-  const gradedList = allSubmissions.filter(s => s.status === 'graded' && s.score !== null);
-  const avgClassScore = gradedList.length > 0
-    ? (gradedList.reduce((acc, curr) => acc + (curr.score || 0), 0) / gradedList.length).toFixed(1)
-    : '8.5';
-  const onTimeRate = '94%';
 
   // Filter list by status, class, and search
   let filteredSubmissions = allSubmissions.filter(s => {
@@ -171,34 +169,7 @@ export function renderGradingPage(): string {
         </div>
       </div>
 
-      <!-- 2. Hàng 4 Thẻ KPI Tổng Quan Nằm Ngang -->
-      <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:16px;margin-bottom:24px">
-        <!-- Thẻ 1: Chờ chấm -->
-        <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 24px;box-shadow:0 1px 3px rgba(0,0,0,0.02)">
-          <div style="font-size:32px;font-weight:800;color:#A93226;line-height:1;margin-bottom:8px">${pendingCount}</div>
-          <div style="font-size:13.5px;font-weight:700;color:#A93226">Chờ chấm</div>
-        </div>
-
-        <!-- Thẻ 2: Đã chấm hôm nay -->
-        <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 24px;box-shadow:0 1px 3px rgba(0,0,0,0.02)">
-          <div style="font-size:32px;font-weight:800;color:#15803D;line-height:1;margin-bottom:8px">${gradedTodayCount}</div>
-          <div style="font-size:13.5px;font-weight:700;color:#15803D">Đã chấm</div>
-        </div>
-
-        <!-- Thẻ 3: Điểm TB lớp -->
-        <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 24px;box-shadow:0 1px 3px rgba(0,0,0,0.02)">
-          <div style="font-size:32px;font-weight:800;color:#D97706;line-height:1;margin-bottom:8px">${avgClassScore}</div>
-          <div style="font-size:13.5px;font-weight:700;color:#D97706">Điểm TB lớp</div>
-        </div>
-
-        <!-- Thẻ 4: Tỷ lệ nộp đúng hạn -->
-        <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 24px;box-shadow:0 1px 3px rgba(0,0,0,0.02)">
-          <div style="font-size:32px;font-weight:800;color:#1D4ED8;line-height:1;margin-bottom:8px">${onTimeRate}</div>
-          <div style="font-size:13.5px;font-weight:700;color:#1D4ED8">Tỷ lệ nộp đúng hạn</div>
-        </div>
-      </div>
-
-      <!-- 3. Thanh Lọc & Tìm Kiếm -->
+      <!-- 2. Thanh Lọc & Tìm Kiếm -->
       <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:16px 20px;margin-bottom:24px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
         
         <!-- Cụm 3 Pills trạng thái -->
@@ -354,10 +325,13 @@ export function renderGradingPage(): string {
               </div>
 
               <!-- Trạng thái & Nút hành động -->
-              <div style="display:flex;align-items:center;gap:16px;flex-shrink:0">
+              <div style="display:flex;align-items:center;gap:12px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">
                 ${isGraded ? `
-                  <div style="background:#F0FDF4;color:#15803D;border:1px solid #BBF7D0;border-radius:30px;padding:6px 14px;font-size:12.5px;font-weight:700">
-                    Đã chấm · ${sub.score}/${maxSc}đ
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    ${renderCompletionLevelBadge(sub.completion_level)}
+                    <div style="background:#F0FDF4;color:#15803D;border:1px solid #BBF7D0;border-radius:30px;padding:6px 14px;font-size:12.5px;font-weight:700">
+                      Đã chấm · ${sub.score}/${maxSc}đ
+                    </div>
                   </div>
                 ` : `
                   <div style="background:#FFF7ED;color:#C2410C;border:1px solid #FED7AA;border-radius:30px;padding:6px 14px;font-size:12.5px;font-weight:700">
@@ -544,12 +518,12 @@ ${currentSubmission.submission_text || 'Học viên nộp bài đính kèm tệp
                     <span>Bảng chấm điểm & Nhận xét</span>
                   </div>
 
-                  <!-- 1. Ô nhập điểm số -->
-                  <div style="margin-bottom:20px">
-                    <label for="input-grading-score" style="display:block;font-size:13px;font-weight:700;color:#2D2824;margin-bottom:6px">
-                      Điểm số (Thang điểm ${currentAssignment?.max_score || (currentAssignment?.id?.startsWith('ASN_NN') ? 10 : 100)}) <span style="color:#A93226">*</span>
-                    </label>
-                    <div style="display:flex;align-items:center;gap:12px">
+                  <!-- 1. Ô nhập điểm số & Mức độ hoàn thành -->
+                  <div style="display:grid;grid-template-columns:minmax(0, 1fr) minmax(0, 1.15fr);gap:14px;align-items:end;margin-bottom:20px">
+                    <div style="min-width:0">
+                      <label for="input-grading-score" style="display:block;font-size:12.5px;font-weight:700;color:#2D2824;margin-bottom:6px;white-space:nowrap">
+                        Điểm số (Thang ${currentAssignment?.max_score || (currentAssignment?.id?.startsWith('ASN_NN') ? 10 : 100)}) <span style="color:#A93226">*</span>
+                      </label>
                       <input 
                         id="input-grading-score" 
                         type="number" 
@@ -557,11 +531,23 @@ ${currentSubmission.submission_text || 'Học viên nộp bài đính kèm tệp
                         min="0" 
                         max="${currentAssignment?.max_score || (currentAssignment?.id?.startsWith('ASN_NN') ? 10 : 100)}" 
                         value="${currentSubmission?.score !== null && currentSubmission?.score !== undefined ? currentSubmission.score : ((currentAssignment?.max_score || (currentAssignment?.id?.startsWith('ASN_NN') ? 10 : 100)) <= 10 ? '8.5' : '85')}" 
-                        style="width:110px;height:44px;padding:0 14px;font-size:18px;font-weight:800;color:#A93226;border:1.5px solid #EAE4D8;border-radius:12px;outline:none;background:#FDFBF7"
+                        style="width:100%;height:44px;padding:0 14px;font-size:18px;font-weight:800;color:#A93226;border:1.5px solid #EAE4D8;border-radius:12px;outline:none;background:#FDFBF7;box-sizing:border-box"
                       />
-                      <div style="font-size:12.5px;color:#15803D;font-weight:700;background:#F0FDF4;padding:8px 12px;border-radius:10px;border:1px solid #BBF7D0">
-                        ⭐ Tự động thưởng: <span id="label-reward-xp">+${Math.round(((currentSubmission?.score !== null && currentSubmission?.score !== undefined ? currentSubmission.score : ((currentAssignment?.max_score || (currentAssignment?.id?.startsWith('ASN_NN') ? 10 : 100)) <= 10 ? 8.5 : 85))) * ((currentAssignment?.max_score || (currentAssignment?.id?.startsWith('ASN_NN') ? 10 : 100)) <= 10 ? 10 : 1))} XP</span>
-                      </div>
+                    </div>
+                    <div style="min-width:0">
+                      <label for="select-grading-completion-level" style="display:block;font-size:12.5px;font-weight:700;color:#2D2824;margin-bottom:6px;white-space:nowrap">
+                        Mức độ hoàn thành <span style="color:#A93226">*</span>
+                      </label>
+                      <select
+                        id="select-grading-completion-level"
+                        required
+                        style="width:100%;height:44px;padding:0 12px;font-size:13.5px;font-weight:700;color:#2D2824;border:1.5px solid #EAE4D8;border-radius:12px;outline:none;background:#FDFBF7;cursor:pointer;box-sizing:border-box"
+                      >
+                        <option value="" ${!currentSubmission?.completion_level ? 'selected' : ''}>-- Chọn mức đánh giá --</option>
+                        ${(['Chưa đạt', 'Đạt', 'Tốt', 'Xuất sắc'] as CompletionLevel[]).map(lvl => `
+                          <option value="${lvl}" ${currentSubmission?.completion_level === lvl ? 'selected' : ''}>${lvl}</option>
+                        `).join('')}
+                      </select>
                     </div>
                   </div>
 
@@ -611,7 +597,9 @@ ${currentSubmission.submission_text || 'Học viên nộp bài đính kèm tệp
                       rows="6" 
                       placeholder="Nhập lời nhận xét chi tiết, điểm mạnh cần phát huy và các điểm cần cải thiện cho học viên..."
                       style="width:100%;padding:12px 14px;border:1px solid #EAE4D8;border-radius:12px;background:#FDFBF7;font-size:13.5px;color:#2D2824;line-height:1.5;outline:none;resize:vertical;box-sizing:border-box"
-                    >${currentSubmission.teacher_feedback || 'Bài làm rất tốt, lập luận rõ ràng và áp dụng từ vựng bài học rất tự nhiên. Cần chú ý thêm một số lỗi ngữ pháp nhỏ.'}</textarea>
+                    >${currentSubmission.status === 'graded' && currentSubmission.teacher_feedback && !/^Đang (trong hàng đợi )?chờ/i.test(currentSubmission.teacher_feedback.trim())
+                      ? currentSubmission.teacher_feedback
+                      : ''}</textarea>
                   </div>
 
                 </div>
@@ -795,6 +783,18 @@ export function initGradingPage(): void {
   const user = state.currentUser;
   if (!user || (user.role !== 'teacher' && user.role !== 'teaching_assistant')) return;
 
+  if (lastSyncedTeacherId !== user.staff_id) {
+    lastSyncedTeacherId = user.staff_id;
+    fetchGradingSubmissionsApi({ role: user.role, teacher_id: user.staff_id })
+      .then(rows => {
+        if (Array.isArray(rows) && rows.length > 0) {
+          syncStudentSubmissionsFromDbRows(rows);
+          if (!isGradingModalOpen) reRender();
+        }
+      })
+      .catch(() => {});
+  }
+
   // 1. Status Filter Pills
   document.querySelectorAll<HTMLButtonElement>('.btn-grading-status-pill').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -813,13 +813,19 @@ export function initGradingPage(): void {
     reRender();
   });
 
-  // 3. Search input
+  // 3. Search input (preserve focus & cursor position across reRender)
   const searchInput = document.getElementById('input-grading-search') as HTMLInputElement | null;
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined;
   searchInput?.addEventListener('input', () => {
     searchQuery = searchInput.value;
-    setTimeout(() => {
-      if (searchQuery === searchInput.value) {
-        reRender();
+    const cursorPos = searchInput.selectionStart ?? searchQuery.length;
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+      reRender();
+      const nextSearchInput = document.getElementById('input-grading-search') as HTMLInputElement | null;
+      if (nextSearchInput) {
+        nextSearchInput.focus();
+        nextSearchInput.setSelectionRange(cursorPos, cursorPos);
       }
     }, 250);
   });
@@ -859,25 +865,26 @@ export function initGradingPage(): void {
     reRender();
   });
 
-  // 7. Live score input -> update reward XP label
-  const scoreInput = document.getElementById('input-grading-score') as HTMLInputElement | null;
-  const rewardLabel = document.getElementById('label-reward-xp');
-  scoreInput?.addEventListener('input', () => {
-    const scoreVal = parseFloat(scoreInput.value) || 0;
-    const calcXp = scoreVal <= 10 ? Math.round(scoreVal * 10) : Math.round(scoreVal);
-    if (rewardLabel) {
-      rewardLabel.textContent = `+${calcXp} XP`;
-    }
-  });
-
   // 8. Quick Feedback Chips
+  const scoreInput = document.getElementById('input-grading-score') as HTMLInputElement | null;
   const feedbackTextarea = document.getElementById('textarea-grading-feedback') as HTMLTextAreaElement | null;
   document.querySelectorAll<HTMLButtonElement>('.btn-quick-feedback-chip').forEach(chip => {
     chip.addEventListener('click', () => {
-      const text = chip.dataset.text;
+      const text = chip.dataset.text?.trim();
       if (text && feedbackTextarea) {
-        const currentVal = feedbackTextarea.value.trim();
-        feedbackTextarea.value = currentVal ? `${currentVal}. ${text}` : text;
+        const rawVal = feedbackTextarea.value.trim();
+        const isPlaceholder = /^Đang (trong hàng đợi )?chờ/i.test(rawVal);
+        const currentVal = isPlaceholder ? '' : rawVal;
+
+        if (!currentVal) {
+          feedbackTextarea.value = text;
+        } else if (currentVal.toLowerCase().includes(text.toLowerCase())) {
+          feedbackTextarea.focus();
+          return;
+        } else {
+          const separator = /[.!?]$/.test(currentVal) ? ' ' : '. ';
+          feedbackTextarea.value = `${currentVal}${separator}${text}`;
+        }
         feedbackTextarea.focus();
       }
     });
@@ -897,6 +904,14 @@ export function initGradingPage(): void {
       return;
     }
 
+    const completionSelect = document.getElementById('select-grading-completion-level') as HTMLSelectElement | null;
+    const completionLevel = (completionSelect?.value || '') as CompletionLevel | '';
+    if (!completionLevel) {
+      showToast('Vui lòng chọn Mức độ hoàn thành (Chưa đạt / Đạt / Tốt / Xuất sắc)!', 'error');
+      completionSelect?.focus();
+      return;
+    }
+
     const feedback = feedbackTextarea.value.trim();
     if (!feedback) {
       showToast('Vui lòng nhập nhận xét chi tiết cho học viên!', 'error');
@@ -906,7 +921,7 @@ export function initGradingPage(): void {
     const xp = maxScore <= 10 ? Math.round(score * 10) : Math.round(score);
 
     // 1. Local update
-    gradeSubmissionLocal(selectedSubmissionId, score, feedback, user.staff_id, xp);
+    gradeSubmissionLocal(selectedSubmissionId, score, feedback, user.staff_id, xp, completionLevel);
 
     // 2. Remote API update
     try {
@@ -914,6 +929,7 @@ export function initGradingPage(): void {
         teacher_id: user.staff_id || 'STF003',
         role: user.role,
         score,
+        completion_level: completionLevel,
         teacher_feedback: feedback,
         xp_awarded: xp,
       });
@@ -922,7 +938,7 @@ export function initGradingPage(): void {
     }
 
     updateBadgeUI();
-    showToast(`Đã chấm ${score}/${maxScore} điểm và gửi trả bài cho học viên thành công (+${xp} XP)!`, 'success');
+    showToast(`Đã chấm ${score}/${maxScore} điểm (${completionLevel}) và gửi trả bài cho học viên thành công!`, 'success');
     isGradingModalOpen = false;
     isAudioPlaying = false;
     if (audioPlayTimer) clearInterval(audioPlayTimer);

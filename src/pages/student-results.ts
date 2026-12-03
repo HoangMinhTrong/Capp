@@ -6,9 +6,14 @@
 import { getState } from '../state.ts';
 import {
   studentData, classData, enrollmentData, attendanceData,
-  studentAssignmentData, studentSubmissionData, assessmentResultData, assessmentData
+  studentAssignmentData, studentSubmissionData, assessmentResultData, assessmentData,
+  syncStudentSubmissionsFromDbRows
 } from '../data.ts';
 import { getClassWeights } from './class-detail.ts';
+import { renderCompletionLevelBadge } from '../utils.ts';
+import { fetchStudentSubmissionsApi } from '../api.ts';
+
+let lastSyncedResStudentId: string | null = null;
 
 export function renderStudentResultsPage(): string {
   const state = getState();
@@ -331,9 +336,12 @@ export function renderStudentResultsPage(): string {
                                     </div>
                                   ` : ''}
                                 </div>
-                                <div style="text-align:right;flex-shrink:0">
+                                <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">
                                   <span style="font-size:14px;font-weight:800;color:#6C47D9">${scoreFormatted}</span>
-                                  <div style="font-size:10.5px;color:#10B981;font-weight:700">Đã chấm</div>
+                                  ${sub.completion_level
+                                    ? renderCompletionLevelBadge(sub.completion_level)
+                                    : `<div style="font-size:10.5px;color:#10B981;font-weight:700">Đã chấm</div>`
+                                  }
                                 </div>
                               </div>
                             `;
@@ -355,5 +363,18 @@ export function renderStudentResultsPage(): string {
 }
 
 export function initStudentResultsPage(): void {
-  // Page interactive logic
+  const state = getState();
+  const studentId = state.currentStudentView || state.currentUser?.staff_id || 'SV_NN';
+  if (lastSyncedResStudentId !== studentId) {
+    lastSyncedResStudentId = studentId;
+    fetchStudentSubmissionsApi(studentId)
+      .then(rows => {
+        if (Array.isArray(rows) && rows.length > 0) {
+          syncStudentSubmissionsFromDbRows(rows);
+          const container = document.getElementById('page-content');
+          if (container) container.innerHTML = renderStudentResultsPage();
+        }
+      })
+      .catch(() => {});
+  }
 }

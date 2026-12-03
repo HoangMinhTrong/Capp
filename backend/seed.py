@@ -224,9 +224,9 @@ def seed():
 
     # 12. Support Tickets
     ticket_records = [
-        ('TK001', 'SUP-2026-001', 'SV003', 'CLS001', 'lesson', 'Không hiểu bài Grammar Unit 5', 'Em không hiểu phần Past Perfect Continuous. Giảng viên giảng nhanh quá em không theo kịp.', 'medium', 'in_progress', 'STF005', '2026-11-05T14:30:00', '2026-11-05T16:00:00', None, None, None, None, '2026-11-06T02:30:00', 0),
+        ('TK001', 'SUP-2026-001', 'SV003', 'CLS001', 'lesson', 'Không hiểu bài Grammar Unit 5', 'Em không hiểu phần Past Perfect Continuous. Giáo viên giảng nhanh quá em không theo kịp.', 'medium', 'in_progress', 'STF005', '2026-11-05T14:30:00', '2026-11-05T16:00:00', None, None, None, None, '2026-11-06T02:30:00', 0),
         ('TK002', 'SUP-2026-002', 'SV005', 'CLS001', 'attendance', 'Xin phép nghỉ học 2 buổi', 'Em có việc gia đình cần nghỉ ngày 11/11 và 13/11. Em muốn hỏi có cách nào học bù không?', 'low', 'resolved', 'STF005', '2026-11-08T09:00:00', '2026-11-08T10:30:00', '2026-11-08T11:00:00', None, None, None, '2026-11-08T21:00:00', 0),
-        ('TK003', 'SUP-2026-003', 'SV005', 'CLS001', 'score', 'Thắc mắc về điểm kiểm tra giữa kỳ 2', 'Em thấy điểm giữa kỳ 2 của em chỉ 38 điểm, em muốn xem lại bài kiểm tra vì em nghĩ mình làm đúng nhiều hơn.', 'high', 'escalated', 'STF003', '2026-11-18T08:00:00', '2026-11-18T09:30:00', None, '2026-11-18T10:00:00', 'STF005', 'Cần giảng viên xem xét lại bài kiểm tra và xác nhận điểm.', '2026-11-18T20:00:00', 0),
+        ('TK003', 'SUP-2026-003', 'SV005', 'CLS001', 'score', 'Thắc mắc về điểm kiểm tra giữa kỳ 2', 'Em thấy điểm giữa kỳ 2 của em chỉ 38 điểm, em muốn xem lại bài kiểm tra vì em nghĩ mình làm đúng nhiều hơn.', 'high', 'escalated', 'STF003', '2026-11-18T08:00:00', '2026-11-18T09:30:00', None, '2026-11-18T10:00:00', 'STF005', 'Cần giáo viên xem xét lại bài kiểm tra và xác nhận điểm.', '2026-11-18T20:00:00', 0),
         ('TK004', 'SUP-2026-004', 'SV008', 'CLS003', 'assignment', 'Không nộp được bài Writing Task 2', 'Hệ thống báo lỗi khi em upload file bài writing. Em đã thử nhiều lần mà không được.', 'high', 'new', 'STF006', '2026-11-20T16:00:00', None, None, None, None, None, '2026-11-21T04:00:00', 0),
         ('TK005', 'SUP-2026-005', 'SV009', 'CLS004', 'schedule', 'Đổi lịch học sang lớp khác', 'Em đổi lịch làm việc nên không thể học T3/T5 được nữa. Em muốn chuyển sang lớp T7/CN nếu có.', 'medium', 'waiting_student', 'STF005', '2026-11-15T10:00:00', '2026-11-15T11:30:00', None, None, None, None, '2026-11-15T22:00:00', 0),
         ('TK006', 'SUP-2026-006', 'SV001', 'CLS001', 'lesson', 'Xin tài liệu bổ sung về Listening', 'Em muốn luyện thêm kỹ năng nghe. Thầy cô có thể gợi ý thêm tài liệu không?', 'low', 'resolved', 'STF005', '2026-10-20T09:00:00', '2026-10-20T10:00:00', '2026-10-20T14:00:00', None, None, None, '2026-10-20T21:00:00', 0),
@@ -235,13 +235,13 @@ def seed():
 
     # 13. Messages
     message_records = [
-        ('MSG001', 'TK001', 'SV003', 'Lê Quang Huy', 'student', 'Em không hiểu phần Past Perfect Continuous. Giảng viên giảng nhanh quá em không theo kịp. Em muốn được giải thích lại.', '2026-11-05T14:30:00', 0),
+        ('MSG001', 'TK001', 'SV003', 'Lê Quang Huy', 'student', 'Em không hiểu phần Past Perfect Continuous. Giáo viên giảng nhanh quá em không theo kịp. Em muốn được giải thích lại.', '2026-11-05T14:30:00', 0),
         ('MSG002', 'TK001', 'STF005', 'Hoàng Văn Em', 'teaching_assistant', 'Chào em Huy, anh đã nhận được yêu cầu. Em có thể cho anh biết cụ thể em bị vướng ở phần nào không?', '2026-11-05T16:00:00', 0),
         ('MSG003', 'TK001', 'STF005', 'Hoàng Văn Em', 'teaching_assistant', '[Ghi chú nội bộ] Học viên này có dấu hiệu sa sút, cần theo dõi thêm kết quả quiz và bài tập.', '2026-11-05T16:05:00', 1),
         ('MSG004', 'TK001', 'SV003', 'Lê Quang Huy', 'student', 'Em không biết khi nào dùng Past Perfect Continuous và khi nào dùng Past Perfect. Hai cái giống nhau quá.', '2026-11-05T17:00:00', 0),
         ('MSG005', 'TK003', 'SV005', 'Hoàng Đức Mạnh', 'student', 'Em thấy điểm giữa kỳ 2 của em chỉ 38 điểm, em muốn xem lại bài kiểm tra vì em nghĩ mình làm đúng nhiều hơn.', '2026-11-18T08:00:00', 0),
-        ('MSG006', 'TK003', 'STF005', 'Hoàng Văn Em', 'teaching_assistant', 'Chào em Mạnh, anh đã ghi nhận. Anh sẽ chuyển yêu cầu này lên giảng viên Lê Minh Cường để xem xét lại bài.', '2026-11-18T09:30:00', 0),
-        ('MSG007', 'TK003', 'STF005', 'Hoàng Văn Em', 'teaching_assistant', '[Ghi chú nội bộ] Chuyển giảng viên xem lại điểm. Học viên có biểu hiện lo lắng.', '2026-11-18T10:00:00', 1),
+        ('MSG006', 'TK003', 'STF005', 'Hoàng Văn Em', 'teaching_assistant', 'Chào em Mạnh, anh đã ghi nhận. Anh sẽ chuyển yêu cầu này lên giáo viên Lê Minh Cường để xem xét lại bài.', '2026-11-18T09:30:00', 0),
+        ('MSG007', 'TK003', 'STF005', 'Hoàng Văn Em', 'teaching_assistant', '[Ghi chú nội bộ] Chuyển giáo viên xem lại điểm. Học viên có biểu hiện lo lắng.', '2026-11-18T10:00:00', 1),
         ('MSG008', 'TK005', 'SV009', 'Mai Thị Quỳnh', 'student', 'Em đổi lịch làm việc nên không thể học T3/T5 được nữa. Em muốn chuyển sang lớp T7/CN nếu có.', '2026-11-15T10:00:00', 0),
         ('MSG009', 'TK005', 'STF005', 'Hoàng Văn Em', 'teaching_assistant', 'Chào em Quỳnh, hiện tại lớp TOEIC 600 chưa mở thêm ca T7/CN. Anh đang xác nhận với bộ phận quản lý.', '2026-11-15T11:30:00', 0),
     ]
@@ -286,7 +286,7 @@ def seed():
         ('LOG001', 'STF003', 'Lê Minh Cường', 'teacher', 'CREATE', 'AssessmentResult', 'AR001-AR006', 'Nhập điểm kiểm tra giữa kỳ 1 cho lớp CLS001 (6 học viên)', '2026-10-16T10:00:00'),
         ('LOG002', 'STF003', 'Lê Minh Cường', 'teacher', 'CREATE', 'AssessmentResult', 'AR007-AR012', 'Nhập điểm kiểm tra giữa kỳ 2 cho lớp CLS001 (6 học viên)', '2026-11-16T10:00:00'),
         ('LOG003', 'STF005', 'Hoàng Văn Em', 'teaching_assistant', 'UPDATE', 'Attendance', 'ATT-SV003-CLS001-S25', 'Cập nhật trạng thái từ "absent" thành "excused"', '2026-11-10T08:30:00'),
-        ('LOG004', 'STF005', 'Hoàng Văn Em', 'teaching_assistant', 'ESCALATE', 'SupportTicket', 'TK003', 'Chuyển ticket cho giảng viên STF003 - Cần xem xét lại điểm', '2026-11-18T10:00:00'),
+        ('LOG004', 'STF005', 'Hoàng Văn Em', 'teaching_assistant', 'ESCALATE', 'SupportTicket', 'TK003', 'Chuyển ticket cho giáo viên STF003 - Cần xem xét lại điểm', '2026-11-18T10:00:00'),
         ('LOG005', 'STF001', 'Nguyễn Văn An', 'admin', 'CREATE', 'Staff', 'STF006', 'Tạo tài khoản trợ giảng mới: Võ Thị Phương', '2026-09-01T09:00:00'),
         ('LOG006', 'STF001', 'Nguyễn Văn An', 'admin', 'UPDATE', 'ClassAssignment', 'CA003', 'Phân công trợ giảng STF006 cho lớp CLS003', '2026-09-01T09:15:00'),
         ('LOG007', 'STF003', 'Lê Minh Cường', 'teacher', 'UPDATE', 'AssessmentResult', 'AR005', 'Sửa điểm GK1 SV005 từ 47 thành 45', '2026-10-18T14:00:00'),

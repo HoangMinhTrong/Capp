@@ -1,10 +1,11 @@
 
 import type { Class, ClassStatus, Campus } from '../types.ts';
 import {
-  classData, staffData, classAssignmentData,
+  classData, centerClassData, staffData, classAssignmentData, courseCatalogData,
   courseLessonsData, courseVocabularyData, courseExamSampleData,
 } from '../data.ts';
 import { getState } from '../state.ts';
+import { createClassApi } from '../api.ts';
 import {
   icons,
   classStatusLabels,
@@ -12,6 +13,7 @@ import {
   campusLabels,
   formatDate,
   showToast,
+  generateUniqueClassCode,
 } from '../utils.ts';
 
 function getFilteredClasses(search: string, statusFilter: string): Class[] {
@@ -164,7 +166,7 @@ export function renderCoursesPage(): string {
   const totalVocabs = courseVocabularyData.length;
 
   return `
-    <div class="courses-page-container" style="background:#FAF7F2;min-height:calc(100vh - 72px);margin:-24px;padding:28px 36px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+    <div class="courses-page-container" style="background:#FAF7F2;min-height:calc(100vh - 72px);padding:24px 28px;box-sizing:border-box;max-width:100%;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
       <!-- 1. Header Trang đồng nhất Bento Warm Minimalist -->
       <div style="margin-bottom:24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px">
         <div>
@@ -184,7 +186,7 @@ export function renderCoursesPage(): string {
       <!-- 2. Hàng 4 Thẻ KPI Bento (1 hàng × 4 cột) -->
       <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:16px;margin-bottom:24px">
         <div style="background:#FDF6F5;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;position:relative;overflow:hidden;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
-          <div style="font-size:32px;font-weight:900;color:#A93226;line-height:1;margin-bottom:8px">
+          <div id="kpi-courses-total" style="font-size:32px;font-weight:900;color:#A93226;line-height:1;margin-bottom:8px">
             ${totalCourses}
           </div>
           <div style="font-size:13px;font-weight:700;color:#7F7A72">Tổng số khóa học</div>
@@ -192,51 +194,69 @@ export function renderCoursesPage(): string {
         </div>
 
         <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
-          <div style="font-size:32px;font-weight:900;color:#166534;line-height:1;margin-bottom:8px">
+          <div id="kpi-courses-inprogress" style="font-size:32px;font-weight:900;color:#166534;line-height:1;margin-bottom:8px">
             ${inProgressCourses}
           </div>
           <div style="font-size:13px;font-weight:700;color:#7F7A72">Khóa đang giảng dạy</div>
         </div>
 
         <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
-          <div style="font-size:32px;font-weight:900;color:#D97706;line-height:1;margin-bottom:8px">
+          <div id="kpi-courses-lessons" style="font-size:32px;font-weight:900;color:#D97706;line-height:1;margin-bottom:8px">
             ${totalLessons}
           </div>
           <div style="font-size:13px;font-weight:700;color:#7F7A72">Kho bài giảng hệ thống</div>
         </div>
 
         <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
-          <div style="font-size:32px;font-weight:900;color:#2563EB;line-height:1;margin-bottom:8px">
+          <div id="kpi-courses-vocabs" style="font-size:32px;font-weight:900;color:#2563EB;line-height:1;margin-bottom:8px">
             ${totalVocabs}
           </div>
           <div style="font-size:13px;font-weight:700;color:#7F7A72">Từ vựng &amp; Đề thi mẫu</div>
         </div>
       </div>
 
-      <!-- 3. Filter Bar Bento -->
-      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:20px;background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:14px 20px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
-        <div class="search-input-wrapper" style="flex:1;min-width:240px;position:relative">
-          <span style="position:absolute;left:14px;top:50%;transform:translateY(-50%);opacity:0.6">${icons.search}</span>
-          <input type="text" id="classes-search" class="form-input" placeholder="Tìm theo tên khóa học, mã khóa, giảng viên..." style="padding-left:38px;height:40px;border-radius:12px;border:1px solid #EAE4D8;background:#FAF7F2;color:#2D2824;font-size:13px;width:100%;outline:none;box-sizing:border-box" />
+      <!-- 3. Thanh công cụ tìm kiếm & bộ lọc thu nhỏ trên cùng 1 dòng (Compact Toolbar) -->
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:18px;max-width:100%;box-sizing:border-box;flex-wrap:wrap">
+        <!-- 1. Thanh tìm kiếm thu nhỏ -->
+        <div class="search-input-wrapper" style="position:relative;width:190px;flex-shrink:0">
+          <span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);opacity:0.45;font-size:11px;display:flex;align-items:center">${icons.search}</span>
+          <input 
+            type="text" 
+            id="classes-search" 
+            class="form-input" 
+            placeholder="Tìm khóa học..." 
+            style="padding-left:28px;padding-right:10px;height:32px;border-radius:8px;border:1px solid #EAE4D8;background:#FFFFFF;color:#2D2824;font-size:12px;width:100%;outline:none;box-sizing:border-box" 
+          />
         </div>
-        <select id="classes-campus-filter" class="form-select" style="min-width:140px;height:40px;padding:0 14px;border-radius:12px;border:1px solid #EAE4D8;background:#FAF7F2;color:#2D2824;font-size:13px;outline:none;cursor:pointer">
+
+        <!-- 2. Dropdown Cơ sở thu nhỏ -->
+        <select 
+          id="classes-campus-filter" 
+          class="form-select" 
+          style="height:32px;padding:0 8px;border-radius:8px;border:1px solid #EAE4D8;background:#FFFFFF;color:#2D2824;font-size:11.5px;font-weight:600;outline:none;cursor:pointer;flex-shrink:0;width:110px;box-sizing:border-box"
+        >
           <option value="all">Tất cả cơ sở</option>
           <option value="CS1">Cơ sở 1</option>
           <option value="CS2">Cơ sở 2</option>
         </select>
-        <select id="classes-status-filter" class="form-select" style="min-width:160px;height:40px;padding:0 14px;border-radius:12px;border:1px solid #EAE4D8;background:#FAF7F2;color:#2D2824;font-size:13px;outline:none;cursor:pointer">
+
+        <!-- 3. Dropdown Trạng thái thu nhỏ -->
+        <select 
+          id="classes-status-filter" 
+          class="form-select" 
+          style="height:32px;padding:0 8px;border-radius:8px;border:1px solid #EAE4D8;background:#FFFFFF;color:#2D2824;font-size:11.5px;font-weight:600;outline:none;cursor:pointer;flex-shrink:0;width:125px;box-sizing:border-box"
+        >
           <option value="all">Tất cả trạng thái</option>
           <option value="in_progress">Đang giảng dạy</option>
           <option value="upcoming">Sắp khai giảng</option>
           <option value="completed">Đã hoàn thành</option>
           <option value="cancelled">Đã hủy</option>
         </select>
-      </div>
 
-      <!-- Summary count -->
-      <div style="margin-bottom:16px;font-size:13px;color:#7F7A72;display:flex;align-items:center;justify-content:space-between" id="classes-count">
-        <span>Hiển thị <strong style="color:#2D2824">${classes.length}</strong> khóa học</span>
-        <span style="font-size:12px;color:#A8A29A">Nhấn 📋 Sao chép để nhân bản khóa học cùng toàn bộ bài giảng</span>
+        <!-- Bộ đếm số lượng khóa học thu nhỏ -->
+        <div id="classes-count" style="font-size:12px;color:#7F7A72;font-weight:500;white-space:nowrap;flex-shrink:0;margin-left:4px">
+          Hiển thị <strong style="color:#2D2824">${classes.length}</strong> khóa học
+        </div>
       </div>
 
       <!-- Course Grid -->
@@ -274,7 +294,7 @@ export function initCoursesPage(): void {
   function attachCardListeners() {
     // 1. Sao chép Khóa học (Duplicate Course)
     document.querySelectorAll<HTMLElement>('.btn-duplicate-course').forEach(btn => {
-      btn.addEventListener('click', (e) => {
+      btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const classId = btn.dataset.classId;
         if (!classId) return;
@@ -283,9 +303,28 @@ export function initCoursesPage(): void {
         if (!sourceClass) return;
 
         const timestamp = Date.now().toString().slice(-4);
-        const newClassId = `CLS${timestamp}`;
+        let newClassId = `CLS${timestamp}`;
         const newClassName = `${sourceClass.class_name} (bản sao)`;
-        const newClassCode = `${sourceClass.class_code}-CPY`;
+        let newClassCode = generateUniqueClassCode([
+          ...classData.map(c => c.class_code),
+          ...centerClassData.map(c => c.class_code),
+        ]);
+
+        try {
+          const apiRes = await createClassApi({
+            class_code: newClassCode,
+            class_name: newClassName,
+            course_name: sourceClass.course_name,
+            schedule: sourceClass.schedule,
+            campus: sourceClass.campus,
+            teacher_id: 'STF003',
+            ta_id: 'STF005',
+            total_sessions: sourceClass.total_sessions || 24,
+            max_students: sourceClass.max_students || 20,
+          });
+          if (apiRes?.class_id) newClassId = apiRes.class_id;
+          if (apiRes?.class_code) newClassCode = apiRes.class_code;
+        } catch { /* fallback local */ }
 
         const newClass: Class = {
           ...sourceClass,
@@ -297,8 +336,15 @@ export function initCoursesPage(): void {
           start_date: new Date().toISOString().split('T')[0],
         };
 
-        // Thêm vào danh sách khóa học
+        // Thêm vào danh sách khóa học & danh mục tạo lớp
         classData.unshift(newClass);
+        if (!courseCatalogData.some(item => item.course_name.toLowerCase() === newClassName.toLowerCase())) {
+          courseCatalogData.unshift({
+            course_id: newClassId,
+            course_name: newClassName,
+            units_count: newClass.lesson_count || newClass.total_sessions || 24,
+          });
+        }
 
         // Sao chép toàn bộ bài giảng của khóa cũ sang khóa mới
         const sourceLessons = courseLessonsData.filter(l => l.class_id === classId);
@@ -422,6 +468,16 @@ export function initCoursesPage(): void {
   }
 
   function update() {
+    // Cập nhật 4 thẻ KPI theo dữ liệu mới nhất
+    const kpiTotal = document.getElementById('kpi-courses-total');
+    const kpiInProgress = document.getElementById('kpi-courses-inprogress');
+    const kpiLessons = document.getElementById('kpi-courses-lessons');
+    const kpiVocabs = document.getElementById('kpi-courses-vocabs');
+    if (kpiTotal) kpiTotal.textContent = String(classData.length);
+    if (kpiInProgress) kpiInProgress.textContent = String(classData.filter(c => c.status === 'in_progress').length);
+    if (kpiLessons) kpiLessons.textContent = String(courseLessonsData.length);
+    if (kpiVocabs) kpiVocabs.textContent = String(courseVocabularyData.length);
+
     const search = searchInput?.value ?? '';
     const status = statusFilter?.value ?? 'all';
     const campusVal = campusFilter?.value ?? 'all';
@@ -457,10 +513,7 @@ export function initCoursesPage(): void {
     }
 
     if (countEl) {
-      countEl.innerHTML = `
-        <span>Hiển thị <strong>${classes.length}</strong> khóa học</span>
-        <span style="font-size:11.5px;color:#A3978B">Nhấn 📋 Sao chép để nhân bản khóa học cùng toàn bộ bài giảng</span>
-      `;
+      countEl.innerHTML = `Hiển thị <strong style="color:#2D2824">${classes.length}</strong> khóa học`;
     }
 
     attachCardListeners();
@@ -480,8 +533,10 @@ export function initCoursesPage(): void {
 
     const teachers = staffData.filter(s => s.role === 'teacher' && s.is_active);
     const tas = staffData.filter(s => s.role === 'teaching_assistant' && s.is_active);
-    const nextNum = classData.length + 1;
-    const defaultCode = `IELTS-5.5-0${nextNum}`;
+    const defaultCode = generateUniqueClassCode([
+      ...classData.map(c => c.class_code),
+      ...centerClassData.map(c => c.class_code),
+    ]);
 
     modalContainer.innerHTML = `
       <div class="modal-backdrop" id="add-class-backdrop">
@@ -525,7 +580,7 @@ export function initCoursesPage(): void {
 
               <div class="grid-cols-2" style="gap:12px">
                 <div class="form-group">
-                  <label class="form-label" style="font-size:12px;font-weight:700;color:#24201D;margin-bottom:4px">Giảng viên biên soạn <span class="required">*</span></label>
+                  <label class="form-label" style="font-size:12px;font-weight:700;color:#24201D;margin-bottom:4px">Giáo viên biên soạn <span class="required">*</span></label>
                   <select class="form-select" id="new-class-teacher" style="border-radius:12px;border:1px solid #ECE3D6;background:#FAF8F4;padding:8px 12px;font-size:13px;width:100%">
                     ${teachers.map(t => `<option value="${t.staff_id}">${t.full_name}</option>`).join('')}
                   </select>
@@ -575,21 +630,45 @@ export function initCoursesPage(): void {
       if (e.target === backdrop) closeModal();
     });
 
-    form?.addEventListener('submit', (e) => {
+    form?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = (document.getElementById('new-class-name') as HTMLInputElement).value.trim();
-      const code = (document.getElementById('new-class-code') as HTMLInputElement).value.trim();
+      const rawCode = (document.getElementById('new-class-code') as HTMLInputElement).value.trim().toUpperCase();
       const course = (document.getElementById('new-course-name') as HTMLInputElement).value.trim();
       const campus = (document.getElementById('new-class-campus') as HTMLSelectElement).value as Campus;
       const schedule = (document.getElementById('new-class-schedule') as HTMLInputElement).value.trim();
       const teacherId = (document.getElementById('new-class-teacher') as HTMLSelectElement).value;
+      const taId = (document.getElementById('new-class-ta') as HTMLSelectElement)?.value || 'STF005';
       const lessonsNum = parseInt((document.getElementById('new-class-lessons') as HTMLInputElement).value, 10) || 24;
       const teacherStaff = staffData.find(s => s.staff_id === teacherId);
       const authorName = teacherStaff ? `GV. ${teacherStaff.full_name}` : 'GV. Phạm Thị Dung';
 
-      if (!name || !code || !course) return;
+      if (!name || !course) return;
 
-      const newId = `CLS${String(Date.now()).slice(-4)}`;
+      const existingCodes = [
+        ...classData.map(c => c.class_code),
+        ...centerClassData.map(c => c.class_code),
+      ];
+      const isTaken = existingCodes.some(ec => ec.trim().toUpperCase() === rawCode);
+      let code = (!rawCode || isTaken) ? generateUniqueClassCode(existingCodes) : rawCode;
+      let newId = `CLS${String(Date.now()).slice(-4)}`;
+
+      try {
+        const apiRes = await createClassApi({
+          class_code: code,
+          class_name: name,
+          course_name: course,
+          schedule,
+          campus,
+          teacher_id: teacherId,
+          ta_id: taId,
+          total_sessions: lessonsNum,
+          max_students: 20,
+        });
+        if (apiRes?.class_id) newId = apiRes.class_id;
+        if (apiRes?.class_code) code = apiRes.class_code;
+      } catch { /* fallback local */ }
+
       const newClass: Class = {
         class_id: newId,
         class_code: code,
@@ -609,6 +688,13 @@ export function initCoursesPage(): void {
       };
 
       classData.unshift(newClass);
+      if (!courseCatalogData.some(item => item.course_name.toLowerCase() === name.toLowerCase())) {
+        courseCatalogData.unshift({
+          course_id: newId,
+          course_name: name,
+          units_count: lessonsNum,
+        });
+      }
 
       // Thêm bài học mẫu ban đầu cho khóa mới
       courseLessonsData.push({
@@ -625,7 +711,7 @@ export function initCoursesPage(): void {
 
       closeModal();
       update();
-      showToast(`Đã tạo thành công khóa học "${name}" (${code})!`, 'success');
+      showToast(`Đã tạo khóa học "${name}" · Mã lớp duy nhất: ${code}`, 'success');
     });
   });
 }

@@ -4,24 +4,71 @@
 // ============================================
 
 import { getState } from '../state.ts';
-import { studentData, classData, enrollmentData } from '../data.ts';
+import { studentData, classData, centerClassData, enrollmentData, syncStudentEnrollmentsFromDb } from '../data.ts';
 import { showToast } from '../utils.ts';
+import { router } from '../router.ts';
+import { fetchStudentDetailApi } from '../api.ts';
 
 export function renderStudentClassDetailPage(): string {
   const state = getState();
   const studentId = state.currentStudentView || state.currentUser?.staff_id || 'SV_NN';
   const student = studentData.find(s => s.student_id === studentId) || studentData[0];
 
-  // Pick enrolled class or default to CLS_NN01
-  const myEnrollment = enrollmentData.find(e => e.student_id === student.student_id && e.status === 'active');
-  const classItem = (myEnrollment ? classData.find(c => c.class_id === myEnrollment.class_id) : null) 
-    || classData.find(c => c.class_id === 'CLS_NN01') 
-    || classData[0];
+  const myEnrollments = enrollmentData.filter(e => e.student_id === student.student_id && e.status === 'active');
+  const seenIds = new Set<string>();
+  const myClasses = myEnrollments
+    .map(e => {
+      const fromClass = classData.find(c => c.class_id === e.class_id);
+      if (fromClass) return fromClass;
+      const fromCenter = centerClassData.find(c => c.class_id === e.class_id);
+      if (!fromCenter) return undefined;
+      return {
+        class_id: fromCenter.class_id,
+        class_code: fromCenter.class_code,
+        class_name: fromCenter.class_name,
+        course_name: fromCenter.course_name,
+        schedule: fromCenter.schedule,
+        campus: 'CS1' as const,
+        status: fromCenter.status,
+        start_date: fromCenter.start_date,
+        end_date: '2027-03-31',
+        total_sessions: fromCenter.total_sessions || 24,
+        completed_sessions: fromCenter.completed_sessions || 0,
+        max_students: fromCenter.max_students || 20,
+        current_students: fromCenter.current_students || 1,
+        author_name: fromCenter.teacher_name || 'GV. EduTrack',
+      };
+    })
+    .filter((c): c is NonNullable<typeof c> => {
+      if (!c || seenIds.has(c.class_id)) return false;
+      seenIds.add(c.class_id);
+      return true;
+    });
+  if (myClasses.length === 0) {
+    const fallback = classData.find(c => c.class_id === 'CLS_NN01') || classData[0];
+    if (fallback) myClasses.push(fallback);
+  }
+
+  const queryClassId = router.getQueryParams().classId;
+  const classItem = (queryClassId ? myClasses.find(c => c.class_id === queryClassId) : null) || myClasses[0];
 
   return `
     <div class="student-class-detail-container" style="background:#F8F6FF;min-height:calc(100vh - 72px);margin:-24px;padding:24px 20px 48px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;display:flex;justify-content:center">
       
       <div style="width:100%;max-width:680px">
+        ${myClasses.length > 1 ? `
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px;background:#FFFFFF;border:1.5px solid #E8E2F8;border-radius:16px;padding:10px 14px">
+            <span style="font-size:12px;font-weight:800;color:#736B7C">Lớp của bạn (${myClasses.length}):</span>
+            ${myClasses.map(c => {
+              const isCurrent = c.class_id === classItem.class_id;
+              return `
+                <a href="#/student-class-detail?classId=${encodeURIComponent(c.class_id)}" style="font-size:12px;font-weight:700;padding:5px 12px;border-radius:9999px;text-decoration:none;border:1px solid ${isCurrent ? '#6C47D9' : '#E0D4FC'};background:${isCurrent ? '#6C47D9' : '#F8F6FF'};color:${isCurrent ? '#FFFFFF' : '#6C47D9'}">
+                  ${c.class_name}
+                </a>
+              `;
+            }).join('')}
+          </div>
+        ` : ''}
 
         <!-- 1. Khối nhắc trạng thái trên cùng: Tiêu đề "Trình độ" -->
         <div class="status-reminder-banner" style="background:#FFFFFF;border:1.5px solid #E8E2F8;border-radius:20px;padding:18px 22px;margin-bottom:20px;box-shadow:0 2px 10px rgba(108,71,217,0.03)">
@@ -308,9 +355,6 @@ export function renderStudentClassDetailPage(): string {
                     🔥 5 ngày chuỗi · 150 từ vựng đã ôn
                   </div>
                 </div>
-                <div style="font-size:15px;font-weight:800;color:#6C47D9">
-                  30 XP
-                </div>
               </div>
 
               <!-- Rank 2: Nguyễn Hồng Nhung -->
@@ -329,9 +373,6 @@ export function renderStudentClassDetailPage(): string {
                     🔥 4 ngày chuỗi · 120 từ vựng đã ôn
                   </div>
                 </div>
-                <div style="font-size:15px;font-weight:700;color:#554F5D">
-                  25 XP
-                </div>
               </div>
 
               <!-- Rank 3: Hoàng Minh Tuấn -->
@@ -349,9 +390,6 @@ export function renderStudentClassDetailPage(): string {
                   <div style="font-size:12px;color:#736B7C;font-weight:500">
                     🔥 3 ngày chuỗi · 90 từ vựng đã ôn
                   </div>
-                </div>
-                <div style="font-size:15px;font-weight:700;color:#554F5D">
-                  15 XP
                 </div>
               </div>
 
@@ -415,7 +453,7 @@ export function renderStudentClassDetailPage(): string {
           <!-- Practice exercises CTA -->
           <div style="background:#FAF8FD;border:1px dashed #D8CCF8;padding:16px;border-radius:14px;text-align:center">
             <div style="font-size:13.5px;font-weight:700;color:#2D2824;margin-bottom:4px">Làm bài luyện tập phản xạ</div>
-            <div style="font-size:12px;color:#736B7C;margin-bottom:12px">Hoàn thành 10 câu trắc nghiệm để nhận ngay +20 XP</div>
+            <div style="font-size:12px;color:#736B7C;margin-bottom:12px">Hoàn thành 10 câu trắc nghiệm để củng cố kiến thức và phản xạ từ vựng</div>
             <a href="#/student-quizzes" class="btn" style="background:#6C47D9;color:#FFFFFF;border-radius:9999px;padding:8px 20px;font-size:13px;font-weight:800;text-decoration:none">
               Bắt đầu luyện tập 🚀
             </a>
@@ -465,7 +503,7 @@ export function renderStudentClassDetailPage(): string {
         </div>
         <div style="padding:22px;font-size:13.5px;color:#554F5D;line-height:1.6">
           <p><strong>1. Chuyên cần:</strong> Học viên tham gia tối thiểu 80% số buổi học để đủ điều kiện xét chứng chỉ kết khóa.</p>
-          <p><strong>2. Xin nghỉ phép:</strong> Vui lòng gửi đơn trước giờ học ít nhất 2 tiếng qua nút "Xin nghỉ" để giảng viên và trợ giảng hỗ trợ ghép ca bù.</p>
+          <p><strong>2. Xin nghỉ phép:</strong> Vui lòng gửi đơn trước giờ học ít nhất 2 tiếng qua nút "Xin nghỉ" để giáo viên và trợ giảng hỗ trợ ghép ca bù.</p>
           <p><strong>3. Bài tập về nhà:</strong> Nộp bài tập đầy đủ theo thời hạn của từng Unit trên mục "Bài tập".</p>
           <div style="text-align:right;margin-top:16px">
             <button id="btn-ack-rules" type="button" style="background:#6C47D9;border:none;color:#FFFFFF;border-radius:9999px;padding:8px 20px;font-size:13px;font-weight:800;cursor:pointer">Đã hiểu</button>
@@ -477,6 +515,19 @@ export function renderStudentClassDetailPage(): string {
 }
 
 export function initStudentClassDetailPage(): void {
+  const state = getState();
+  const studentId = state.currentStudentView || state.currentUser?.staff_id || 'SV_NN';
+  fetchStudentDetailApi(studentId).then(detail => {
+    const dbClasses = detail?.enrolled_classes || detail?.classes || [];
+    if (syncStudentEnrollmentsFromDb(studentId, dbClasses)) {
+      const container = document.getElementById('page-content');
+      if (container && window.location.hash.startsWith('#/student-class-detail')) {
+        container.innerHTML = renderStudentClassDetailPage();
+        initStudentClassDetailPage();
+      }
+    }
+  }).catch(() => {});
+
   // Tabs switching
   const tabLessons = document.getElementById('tab-btn-lessons');
   const tabLeaderboard = document.getElementById('tab-btn-leaderboard');

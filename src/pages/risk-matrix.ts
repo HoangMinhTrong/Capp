@@ -9,9 +9,42 @@ import {
   trendLabels, trendBadgeClass, showToast
 } from '../utils.ts';
 
+function evaluateEffectiveAlert(
+  snap: typeof progressSnapshotData[0],
+  activeRuleIds: Set<string>
+): 'priority' | 'watch' | 'pending' | 'normal' {
+  const r1 = alertRules.find(r => r.rule_id === 'R001');
+  const r3 = alertRules.find(r => r.rule_id === 'R003');
+
+  const hitR1 = activeRuleIds.has('R001') && ((snap.attendance_rate ?? 100) < (r1?.threshold ?? 75));
+  const hitR2 = activeRuleIds.has('R002') && (
+    snap.trend === 'down' ||
+    (snap.avg_assessment_score !== null && snap.avg_assessment_score < 70) ||
+    (snap.alert_level === 'priority' && !hitR1)
+  );
+  if (hitR1 || hitR2) return 'priority';
+
+  const hitR3 = activeRuleIds.has('R003') && (
+    snap.alert_level === 'watch' ||
+    (snap.assignment_completion_rate !== null && snap.assignment_completion_rate < 85) ||
+    (snap.avg_quiz_score !== null && snap.avg_quiz_score < 75) ||
+    (snap.alert_level === 'priority' && !activeRuleIds.has('R001') && !activeRuleIds.has('R002') && (snap.avg_quiz_score ?? 100) < (r3 ? 80 : 0))
+  );
+  if (hitR3) return 'watch';
+
+  const hitR4 = activeRuleIds.has('R004') && (
+    snap.alert_level === 'pending' ||
+    (snap.data_completeness ?? 100) < 50
+  );
+  if (hitR4) return 'pending';
+
+  return 'normal';
+}
+
 export function renderRiskMatrixPage(): string {
   // Compute active alert rules
   const activeRules = alertRules.filter(r => r.is_active);
+  const activeRuleIds = new Set(activeRules.map(r => r.rule_id));
 
   // Group latest snapshot per student
   const latestSnapshots = new Map<string, typeof progressSnapshotData[0]>();
@@ -22,8 +55,9 @@ export function renderRiskMatrixPage(): string {
     }
   }
 
-  // Filter students with risk or pending assessment (UC-16 Cold-Start handling)
+  // Evaluate students against currently active rules
   const riskStudents = Array.from(latestSnapshots.values())
+    .map(s => ({ ...s, alert_level: evaluateEffectiveAlert(s, activeRuleIds) }))
     .filter(s => s.alert_level === 'priority' || s.alert_level === 'watch' || s.alert_level === 'pending')
     .sort((a, b) => {
       const order: Record<string, number> = { priority: 1, watch: 2, pending: 3, normal: 4 };
@@ -211,6 +245,11 @@ export function initRiskMatrixPage(): void {
       if (rule) {
         rule.is_active = target.checked;
         showToast(`Đã ${target.checked ? 'bật' : 'tắt'} quy tắc "${rule.name}"`, 'info');
+        const container = document.getElementById('page-content');
+        if (container) {
+          container.innerHTML = renderRiskMatrixPage();
+          initRiskMatrixPage();
+        }
       }
     });
   });

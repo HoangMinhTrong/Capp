@@ -26,14 +26,28 @@ let localInvites: TeacherInvite[] = [];
 async function loadTeachersData() {
   const apiData = await fetchTeachersApi();
   if (apiData && apiData.teachers && apiData.teachers.length > 0) {
-    localTeachers = apiData.teachers.map((t: any) => ({
-      staff_id: t.staff_id,
-      full_name: t.full_name,
-      email: t.email,
-      avatar_initials: t.avatar_initials || t.full_name.split(' ').map((n: string) => n[0]).join('').slice(-2).toUpperCase(),
-      open_classes_count: t.open_classes_count ?? 0,
-      total_students_count: t.total_students_count ?? 0,
-    }));
+    localTeachers = apiData.teachers.map((t: any) => {
+      if (!staffData.some(s => s.staff_id === t.staff_id)) {
+        staffData.push({
+          staff_id: t.staff_id,
+          full_name: t.full_name,
+          email: t.email,
+          phone: t.phone || '',
+          role: 'teacher',
+          campus: t.campus || 'CS1',
+          avatar_initials: t.avatar_initials || t.full_name.split(' ').map((n: string) => n[0]).join('').slice(-2).toUpperCase(),
+          is_active: t.is_active !== 0 && t.is_active !== false,
+        });
+      }
+      return {
+        staff_id: t.staff_id,
+        full_name: t.full_name,
+        email: t.email,
+        avatar_initials: t.avatar_initials || t.full_name.split(' ').map((n: string) => n[0]).join('').slice(-2).toUpperCase(),
+        open_classes_count: t.open_classes_count ?? 0,
+        total_students_count: t.total_students_count ?? 0,
+      };
+    });
     localInvites = apiData.invites || [];
   } else {
     // Fallback to local data
@@ -293,7 +307,8 @@ function renderPendingInvites() {
   }
 
   container.innerHTML = localInvites.map(inv => {
-    const link = inv.invite_link || `https://edutrack.vn/vao-trung-tam?token=${inv.token}`;
+    const hashRoute = `#/login?inviteToken=${encodeURIComponent(inv.token)}&email=${encodeURIComponent(inv.email)}`;
+    const link = `${window.location.origin || 'http://localhost:5173'}/${hashRoute}`;
     return `
       <div style="background:#FDFBF7;border:1px solid #EAE4D8;border-radius:16px;padding:16px;transition:box-shadow 0.15s ease">
         <!-- Top Row: Email & Delete -->
@@ -306,16 +321,19 @@ function renderPendingInvites() {
           </button>
         </div>
 
-        <!-- Middle Row: Read-only Link Box -->
-        <div style="background:#FFFFFF;border:1px solid #ECE3D6;border-radius:10px;padding:8px 12px;font-size:12px;color:#7F7A72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:12px;user-select:all" title="${link}">
+        <!-- Middle Row: Clickable & Copyable Link Box -->
+        <a href="${hashRoute}" style="display:block;background:#FFFFFF;border:1px solid #ECE3D6;border-radius:10px;padding:8px 12px;font-size:12px;color:#2563EB;text-decoration:underline;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:12px" title="Bấm để mở trang đăng nhập từ lời mời hoặc sao chép link">
           ${link}
-        </div>
+        </a>
 
-        <!-- Bottom Row: Copy Button -->
-        <div>
+        <!-- Bottom Row: Copy & Open Buttons -->
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <button class="btn-copy-invite" data-link="${link}" type="button" style="display:inline-flex;align-items:center;gap:6px;background:#FFFFFF;color:#A93226;border:1.5px solid #A93226;border-radius:10px;padding:6px 14px;font-size:12.5px;font-weight:700;cursor:pointer;transition:all 0.15s ease">
-            <span>Sao chép</span>
+            <span>📋 Sao chép link</span>
           </button>
+          <a href="${hashRoute}" style="display:inline-flex;align-items:center;gap:4px;background:#A93226;color:#FFFFFF;border-radius:10px;padding:7px 14px;font-size:12.5px;font-weight:700;text-decoration:none">
+            <span>Mở link →</span>
+          </a>
         </div>
       </div>
     `;
@@ -492,11 +510,15 @@ export function initTeachersPage() {
 
     // Call API
     const res = await inviteTeacherApi(email);
-    const newInvite: TeacherInvite = res || {
+    const fallbackToken = `PL${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
+    const newInvite: TeacherInvite = res ? {
+      ...res,
+      invite_link: `${window.location.origin || 'http://localhost:5173'}/#/login?inviteToken=${encodeURIComponent(res.token)}&email=${encodeURIComponent(res.email)}`,
+    } : {
       invite_id: `INV${Date.now()}`,
       email,
-      token: `PL${Math.random().toString(36).substring(2, 10).toUpperCase()}`,
-      invite_link: `https://edutrack.vn/vao-trung-tam?token=PL${Math.random().toString(36).substring(2, 10).toUpperCase()}`,
+      token: fallbackToken,
+      invite_link: `${window.location.origin || 'http://localhost:5173'}/#/login?inviteToken=${encodeURIComponent(fallbackToken)}&email=${encodeURIComponent(email)}`,
       created_at: new Date().toISOString(),
       status: 'pending',
     };

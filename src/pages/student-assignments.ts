@@ -7,13 +7,15 @@
 import { getState } from '../state.ts';
 import {
   studentData, studentAssignmentData, studentSubmissionData, classData, saveStudentSubmissions,
-  enrollmentData
+  enrollmentData, syncStudentSubmissionsFromDbRows
 } from '../data.ts';
-import { icons, formatDate, formatTimeAgo, showToast } from '../utils.ts';
+import { icons, formatDate, formatTimeAgo, showToast, renderCompletionLevelBadge } from '../utils.ts';
 import { updateBadgeUI } from '../main.ts';
+import { fetchStudentSubmissionsApi } from '../api.ts';
 import type { StudentSubmission } from '../types.ts';
 
 let activeFilter: 'all' | 'pending' | 'submitted' | 'graded' = 'all';
+let lastSyncedAsnStudentId: string | null = null;
 
 export function renderStudentAssignmentsPage(): string {
   const state = getState();
@@ -166,7 +168,8 @@ export function renderStudentAssignmentsPage(): string {
 
                       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0">
                         ${sub?.status === 'graded' ? `
-                          <div style="display:flex;align-items:center;gap:6px">
+                          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+                            ${renderCompletionLevelBadge(sub.completion_level)}
                             <span class="badge" style="background:rgba(16,185,129,0.12);color:#059669;font-size:12px;padding:5px 12px;font-weight:700;border-radius:9999px;border:1px solid rgba(16,185,129,0.3)">
                               ✓ Đã chấm: ${sub.score}/${asn.max_score} điểm
                             </span>
@@ -230,6 +233,20 @@ export function renderStudentAssignmentsPage(): string {
 }
 
 export function initStudentAssignmentsPage(): void {
+  const state = getState();
+  const studentId = state.currentStudentView || state.currentUser?.staff_id || 'SV_NN';
+  if (lastSyncedAsnStudentId !== studentId) {
+    lastSyncedAsnStudentId = studentId;
+    fetchStudentSubmissionsApi(studentId)
+      .then(rows => {
+        if (Array.isArray(rows) && rows.length > 0) {
+          syncStudentSubmissionsFromDbRows(rows);
+          refreshPage();
+        }
+      })
+      .catch(() => {});
+  }
+
   // 1. Filter tabs
   document.querySelectorAll<HTMLElement>('.btn-asn-filter').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -322,7 +339,7 @@ function openSubmitModal(asnId: string): void {
 
             <!-- Notes to Teacher -->
             <div class="form-group" style="display:flex;flex-direction:column;gap:6px">
-              <label class="form-label" style="font-weight:700;font-size:13px;color:#2D2824">Ghi chú hoặc câu hỏi gửi Giảng viên / Trợ giảng</label>
+              <label class="form-label" style="font-weight:700;font-size:13px;color:#2D2824">Ghi chú hoặc câu hỏi gửi Giáo viên / Trợ giảng</label>
               <textarea class="form-textarea" id="assignment-notes-input" placeholder="Em xin gửi bài tập kèm ghi chú các phần em đã làm..." style="min-height:75px;padding:12px 14px;border:1.5px solid #E8E2F8;border-radius:12px;font-size:13px;background:#F8F6FF;color:#2D2824;outline:none;font-family:inherit">${existingSub?.submission_text || ''}</textarea>
             </div>
 
@@ -386,7 +403,7 @@ function openSubmitModal(asnId: string): void {
         submission_link: link,
         submission_text: notes,
         score: null,
-        teacher_feedback: 'Đang xếp hàng chờ giảng viên chấm điểm.',
+        teacher_feedback: 'Đang xếp hàng chờ giáo viên chấm điểm.',
       });
     }
 
@@ -426,11 +443,14 @@ function openFeedbackModal(asnId: string): void {
               <div style="font-size:11px;font-weight:700;color:#065f46;text-transform:uppercase">Điểm đánh giá chính thức</div>
               <div style="font-size:28px;font-weight:900;color:#059669">${sub.score} <span style="font-size:14px;color:#736B7C">/ ${asn.max_score}</span></div>
             </div>
-            <span class="badge" style="background:rgba(16,185,129,0.15);color:#059669;font-size:12px;padding:5px 12px;font-weight:700;border-radius:9999px;border:1px solid rgba(16,185,129,0.3)">✓ Đạt chuẩn đầu ra</span>
+            ${sub.completion_level
+              ? renderCompletionLevelBadge(sub.completion_level)
+              : `<span class="badge" style="background:rgba(16,185,129,0.15);color:#059669;font-size:12px;padding:5px 12px;font-weight:700;border-radius:9999px;border:1px solid rgba(16,185,129,0.3)">✓ Đã chấm điểm</span>`
+            }
           </div>
 
           <div>
-            <div style="font-size:11.5px;font-weight:700;color:#736B7C;text-transform:uppercase;margin-bottom:6px">Lời nhận xét từ Giảng viên / Trợ giảng</div>
+            <div style="font-size:11.5px;font-weight:700;color:#736B7C;text-transform:uppercase;margin-bottom:6px">Lời nhận xét từ Giáo viên / Trợ giảng</div>
             <div style="background:#F8F6FF;border-left:4px solid #6C47D9;padding:14px 16px;border-radius:0 16px 16px 0;font-size:13.5px;line-height:1.6;color:#2D2824">
               "${sub.teacher_feedback}"
             </div>

@@ -131,6 +131,8 @@ export interface StudentAssignment {
   assigned_by: string;
 }
 
+export type CompletionLevel = 'Chưa đạt' | 'Đạt' | 'Tốt' | 'Xuất sắc';
+
 export interface StudentSubmission {
   id: string;
   assignment_id: string;
@@ -142,6 +144,7 @@ export interface StudentSubmission {
   submission_text?: string;
   submission_link?: string;
   score?: number | null;
+  completion_level?: CompletionLevel | null;
   teacher_feedback?: string;
   graded_at?: string;
   graded_by?: string;
@@ -603,6 +606,158 @@ export interface Announcement {
   sender_name: string;
   sender_role: string;
   created_at: string;
+}
+
+// === Personalized Self-Study Practice & Competency ===
+export type PracticeSkill = 'Listening' | 'Speaking' | 'Reading' | 'Writing';
+
+export interface PracticeQuestion {
+  id: string;
+  prompt: string;
+  options: string[];
+  correct_index: number;
+  error_tag?: string;
+}
+
+export interface PracticeLesson {
+  lesson_id: string;
+  title: string;
+  skill: PracticeSkill;
+  level: string;
+  difficulty: string;
+  duration_minutes: number;
+  target_errors?: string;
+  description?: string;
+  questions: PracticeQuestion[];
+  recommendation_priority?: number;
+  is_priority_weak_skill?: boolean;
+  recommendation_tag?: string;
+  recommendation_reason?: string;
+}
+
+export interface PersonalizedAssignmentItem {
+  assignment_id: string;
+  student_id: string;
+  lesson_id: string;
+  lesson_title: string;
+  class_id?: string;
+  assigned_by_id: string;
+  assigned_by_name: string;
+  assigned_by_role: string;
+  skill: PracticeSkill;
+  level?: string;
+  difficulty?: string;
+  duration_minutes?: number;
+  target_errors?: string;
+  description?: string;
+  questions?: PracticeQuestion[];
+  reason_note: string;
+  due_date: string;
+  status: 'assigned' | 'completed';
+  created_at: string;
+  completed_at?: string | null;
+  score?: number | null;
+}
+
+export interface PracticeAttemptItem {
+  attempt_id: string;
+  student_id: string;
+  lesson_id: string;
+  lesson_title?: string;
+  assignment_id?: string | null;
+  skill: PracticeSkill;
+  mode: 'self_study' | 'assigned';
+  score: number;
+  max_score: number;
+  duration_seconds: number;
+  common_errors?: string;
+  completed_at: string;
+  assigned_by_name?: string | null;
+  assigned_by_role?: string | null;
+  reason_note?: string | null;
+  teacher_feedback?: string | null;
+  feedback_by_id?: string | null;
+  feedback_by_name?: string | null;
+  feedback_by_role?: string | null;
+  feedback_at?: string | null;
+}
+
+export interface DbNotificationItem {
+  notif_id: string;
+  recipient_id: string;
+  recipient_role: string;
+  type: string;
+  title: string;
+  subtitle?: string | null;
+  detail_description?: string | null;
+  action_note?: string | null;
+  link?: string | null;
+  related_id?: string | null;
+  is_read: number;
+  created_at: string;
+}
+
+export interface ClassInvitationItem {
+  invitation_id: string;
+  class_id: string;
+  class_code: string;
+  class_name: string;
+  course_name?: string | null;
+  student_id: string;
+  invited_by_id: string;
+  invited_by_name: string;
+  status: 'pending' | 'accepted' | 'declined';
+  created_at: string;
+  responded_at?: string | null;
+  schedule?: string | null;
+  campus?: string | null;
+}
+
+export interface SkillAssessmentNote {
+  assessment_id: string;
+  student_id: string;
+  skill: PracticeSkill;
+  teacher_id: string;
+  teacher_name: string;
+  teacher_role: string;
+  comment: string;
+  confirmed_weak: number | boolean;
+  created_at: string;
+}
+
+export interface SkillCompetencyDetail {
+  skill: PracticeSkill;
+  status: 'weak' | 'developing' | 'strong' | 'insufficient_data';
+  status_label: string;
+  is_weak: boolean;
+  evidence_count: number;
+  min_required: number;
+  avg_score: number | null;
+  fail_rate: number | null;
+  trend: 'up' | 'down' | 'stable' | 'insufficient';
+  before_avg: number | null;
+  after_avg: number | null;
+  improvement_delta: number | null;
+  common_errors: string[];
+  score_history: Array<{ source: string; title: string; score: number; date: string; errors?: string }>;
+  teacher_comments: SkillAssessmentNote[];
+  confirmed_weak: boolean;
+  explanation: string;
+}
+
+export interface StudentCompetencySummary {
+  student_id: string;
+  weak_skills: PracticeSkill[];
+  skills: Record<PracticeSkill, SkillCompetencyDetail>;
+  weekly_chart: Array<Record<string, any>>;
+  total_practice_attempts: number;
+}
+
+export interface StudentPracticeHubData {
+  competency: StudentCompetencySummary;
+  recommendations: PracticeLesson[];
+  assigned_practices: PersonalizedAssignmentItem[];
+  attempts: PracticeAttemptItem[];
 }
 
 

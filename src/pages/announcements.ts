@@ -16,6 +16,7 @@ let searchQuery = '';
 let isModalOpen = false;
 let isPreviewOpen = false;
 let previewHtml = '';
+let draftContentHtml = '';
 
 // Modal State
 let modalTargetScope: 'all' | 'classes' = 'all';
@@ -68,7 +69,7 @@ export function renderAnnouncementsPage(): string {
             ${userRole === 'student' ? 'Thông báo học vụ' : 'Thông báo toàn trung tâm'}
           </h1>
           <div style="font-size:14px;color:#7F7A72;font-weight:500">
-            ${userRole === 'student' ? 'Thông báo học tập từ Giảng viên & Trung tâm' : `EduTrack English · ${totalCount} lượt gửi`}
+            ${userRole === 'student' ? 'Thông báo học tập từ Giáo viên & Trung tâm' : `EduTrack English · ${totalCount} lượt gửi`}
           </div>
         </div>
 
@@ -479,6 +480,12 @@ function renderCreateAnnouncementModal(): string {
             </div>
 
             <!-- Khung soạn thảo Contenteditable -->
+            <style>
+              #editor-contenteditable ul, #modal-preview-popup ul { list-style: disc; padding-left: 22px; margin: 6px 0; }
+              #editor-contenteditable ol, #modal-preview-popup ol { list-style: decimal; padding-left: 22px; margin: 6px 0; }
+              #editor-contenteditable h3, #modal-preview-popup h3 { font-size: 17px; font-weight: 800; margin: 8px 0; color: #2D2824; }
+              #editor-contenteditable blockquote, #modal-preview-popup blockquote { border-left: 3px solid #A93226; padding: 4px 12px; margin: 8px 0; color: #5C534A; background: #FAF7F2; border-radius: 0 8px 8px 0; }
+            </style>
             <div 
               id="editor-contenteditable" 
               contenteditable="true" 
@@ -496,7 +503,7 @@ function renderCreateAnnouncementModal(): string {
                 color:#2D2824;
                 line-height:1.6;
               "
-            ></div>
+            >${draftContentHtml}</div>
           </div>
 
         </div>
@@ -681,6 +688,11 @@ function setupCreateModalEvents(): void {
   if (!modal) return;
 
   const closeModal = () => {
+    draftContentHtml = '';
+    previewHtml = '';
+    modalTargetScope = 'all';
+    selectedClassIds.clear();
+    classSearchQuery = '';
     isModalOpen = false;
     reRender();
   };
@@ -690,11 +702,22 @@ function setupCreateModalEvents(): void {
   // Close on Esc key
   const handleEsc = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
+      if (isPreviewOpen) {
+        isPreviewOpen = false;
+        document.getElementById('modal-preview-popup')?.remove();
+        return;
+      }
       closeModal();
       window.removeEventListener('keydown', handleEsc);
     }
   };
   window.addEventListener('keydown', handleEsc);
+
+  // Sync draft content on editor input
+  const editorEl = document.getElementById('editor-contenteditable');
+  editorEl?.addEventListener('input', () => {
+    draftContentHtml = editorEl.innerHTML;
+  });
 
   // Target Switch Pills
   document.querySelectorAll<HTMLButtonElement>('.btn-modal-target-pill').forEach(btn => {
@@ -704,11 +727,9 @@ function setupCreateModalEvents(): void {
         modalTargetScope = target;
         // Save current editor content before re-rendering modal
         const editor = document.getElementById('editor-contenteditable');
-        const currentHtml = editor ? editor.innerHTML : '';
+        draftContentHtml = editor ? editor.innerHTML : draftContentHtml;
         reRender();
         setupCreateModalEvents();
-        const newEditor = document.getElementById('editor-contenteditable');
-        if (newEditor) newEditor.innerHTML = currentHtml;
       }
     });
   });
@@ -718,11 +739,9 @@ function setupCreateModalEvents(): void {
   classInput?.addEventListener('input', () => {
     classSearchQuery = classInput.value;
     const editor = document.getElementById('editor-contenteditable');
-    const currentHtml = editor ? editor.innerHTML : '';
+    draftContentHtml = editor ? editor.innerHTML : draftContentHtml;
     reRender();
     setupCreateModalEvents();
-    const newEditor = document.getElementById('editor-contenteditable');
-    if (newEditor) newEditor.innerHTML = currentHtml;
   });
 
   // Class Checkboxes
@@ -740,42 +759,114 @@ function setupCreateModalEvents(): void {
     });
   });
 
+  let savedRange: Range | null = null;
+  const saveSelection = () => {
+    const editor = document.getElementById('editor-contenteditable');
+    const sel = window.getSelection();
+    if (!editor || !sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (editor.contains(range.commonAncestorContainer)) {
+      savedRange = range.cloneRange();
+    }
+  };
+  const ensureEditorFocused = (): HTMLElement | null => {
+    const editor = document.getElementById('editor-contenteditable');
+    if (!editor) return null;
+    if (document.activeElement !== editor) {
+      editor.focus({ preventScroll: true });
+    }
+    const sel = window.getSelection();
+    if (sel && savedRange && (!sel.rangeCount || !editor.contains(sel.getRangeAt(0).commonAncestorContainer))) {
+      sel.removeAllRanges();
+      sel.addRange(savedRange);
+    }
+    return editor;
+  };
+
+  editorEl?.addEventListener('keyup', saveSelection);
+  editorEl?.addEventListener('mouseup', saveSelection);
+  editorEl?.addEventListener('focus', saveSelection);
+
   // Rich Text Toolbar Actions
   document.querySelectorAll<HTMLButtonElement>('.btn-editor-action').forEach(btn => {
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
     btn.addEventListener('click', () => {
       const cmd = btn.dataset.cmd;
       const val = btn.dataset.val || '';
-      if (cmd) {
+      if (!cmd) return;
+      const editor = ensureEditorFocused();
+      if (!editor) return;
+
+      if (cmd === 'formatBlock') {
+        const currentBlock = (document.queryCommandValue('formatBlock') || '').toLowerCase();
+        const targetTag = val.replace(/[<>]/g, '').toLowerCase();
+        document.execCommand('formatBlock', false, currentBlock === targetTag ? '<p>' : val);
+      } else if (cmd === 'hiliteColor') {
+        const ok = document.execCommand('hiliteColor', false, val);
+        if (!ok) document.execCommand('backColor', false, val);
+      } else if (cmd === 'removeFormat') {
+        document.execCommand('removeFormat', false);
+        const currentBlock = (document.queryCommandValue('formatBlock') || '').toLowerCase();
+        if (currentBlock === 'h3' || currentBlock === 'blockquote') {
+          document.execCommand('formatBlock', false, '<p>');
+        }
+      } else {
         document.execCommand(cmd, false, val);
       }
+      saveSelection();
+      draftContentHtml = editor.innerHTML;
     });
   });
 
   // Color Buttons
   document.querySelectorAll<HTMLButtonElement>('.btn-editor-color').forEach(btn => {
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
     btn.addEventListener('click', () => {
       const color = btn.dataset.color;
-      if (color) {
-        document.execCommand('foreColor', false, color);
-      }
+      if (!color) return;
+      const editor = ensureEditorFocused();
+      if (!editor) return;
+      document.execCommand('foreColor', false, color);
+      saveSelection();
+      draftContentHtml = editor.innerHTML;
     });
   });
 
   // Insert Code Block
-  document.getElementById('btn-insert-code-block')?.addEventListener('click', () => {
+  const codeBtn = document.getElementById('btn-insert-code-block');
+  codeBtn?.addEventListener('mousedown', (e) => e.preventDefault());
+  codeBtn?.addEventListener('click', () => {
+    const editor = ensureEditorFocused();
+    if (!editor) return;
     const sel = window.getSelection();
     const selectedText = sel ? sel.toString() : '';
-    const codeHtml = `<pre style="background:#2D2824;color:#FAF7F2;padding:12px;border-radius:10px;font-family:monospace;font-size:13px;overflow-x:auto"><code>${selectedText || 'console.log("Hello EduTrack");'}</code></pre><p><br></p>`;
-    document.execCommand('insertHTML', false, codeHtml);
+    const escapedText = selectedText
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    const codeHtml = `<pre style="background:#2D2824;color:#FAF7F2;padding:12px;border-radius:10px;font-family:monospace;font-size:13px;overflow-x:auto"><code>${escapedText || 'console.log("Hello EduTrack");'}</code></pre><p><br></p>`;
+    const inserted = document.execCommand('insertHTML', false, codeHtml);
+    if (!inserted) {
+      editor.innerHTML += codeHtml;
+    }
+    saveSelection();
+    draftContentHtml = editor.innerHTML;
   });
 
-  // Preview Button
+  // Preview Button (mount into preview container without re-rendering create modal)
   document.getElementById('btn-preview-announcement')?.addEventListener('click', () => {
     const editor = document.getElementById('editor-contenteditable');
-    previewHtml = editor?.innerHTML || '';
+    draftContentHtml = editor?.innerHTML || '';
+    previewHtml = draftContentHtml;
     isPreviewOpen = true;
-    reRender();
-    setupPreviewModalEvents();
+    const previewContainer = document.getElementById('preview-announcement-modal-container');
+    if (previewContainer) {
+      previewContainer.innerHTML = renderPreviewModal(previewHtml);
+      setupPreviewModalEvents();
+    } else {
+      reRender();
+      setupPreviewModalEvents();
+    }
   });
 
   // Submit Send Announcement
@@ -824,6 +915,11 @@ function setupCreateModalEvents(): void {
       'success'
     );
 
+    draftContentHtml = '';
+    previewHtml = '';
+    modalTargetScope = 'all';
+    selectedClassIds.clear();
+    classSearchQuery = '';
     isModalOpen = false;
     reRender();
   });

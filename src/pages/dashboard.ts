@@ -3,7 +3,7 @@
 // Warm Minimalist Design System
 // ============================================
 
-import { studentData, staffData, classData, centerClassData, classAssignmentData, studentAssignmentData, studentSubmissionData } from '../data.ts';
+import { studentData, studentMonitoringData, staffData, classData, centerClassData, classAssignmentData, studentAssignmentData, studentSubmissionData, sessionData, attendanceData, ticketData } from '../data.ts';
 import { showToast } from '../utils.ts';
 import { getState } from '../state.ts';
 
@@ -11,40 +11,30 @@ import { getState } from '../state.ts';
 let selectedLevelFilter = 'all';
 let filterActiveClassesOnly = true;
 let isHealthExplanationOpen = false;
-let activeXpTab: 'this_week' | 'last_week' = 'this_week';
-
 // State for Teacher Dashboard
 let teacherClassFilter: 'all' | 'regular' | 'self_study' | 'communication' | 'trial' = 'all';
 let calendarViewMode: 'month' | 'week' | 'day' = 'month';
-let calendarCurrentMonth = 'Tháng 11/2026';
+let calendarRefDate: Date = new Date();
 
-// Helper: Calculate countdown to Sunday 23:59:59
-function getWeeklyCountdown(): string {
-  const now = new Date();
-  const day = now.getDay(); // 0 is Sunday, 1 is Monday
-  const daysUntilSunday = day === 0 ? 0 : 7 - day;
-  const target = new Date(now);
-  target.setDate(now.getDate() + daysUntilSunday);
-  target.setHours(23, 59, 59, 999);
+function formatCalendarMonthLabel(d: Date): string {
+  return `Tháng ${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+}
 
-  const diffMs = target.getTime() - now.getTime();
-  if (diffMs <= 0) return '⏱ sắp chốt tuần';
-  const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-  const days = Math.floor(diffHours / 24);
-  const hours = diffHours % 24;
+function toIsoDateLocal(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
-  if (days > 0) {
-    return `⏱ còn ${days} ngày ${hours} giờ`;
-  }
-  return `⏱ còn ${hours} giờ`;
+function getVietnameseDayName(d: Date): string {
+  const names = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+  return names[d.getDay()];
 }
 
 // Helper: Generate SVG smooth curve for 12 months student chart
-function renderStudentTrendChart(): string {
+function renderStudentTrendChart(currentTotalStudents: number): string {
   const months = ['T12', 'T01', 'T02', 'T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11'];
   
   // Data points for 12 months: realistic progressive growth of active students
-  const data = [28, 34, 38, 42, 45, 52, 58, 63, 66, 72, 78, 86];
+  const data = [28, 34, 38, 42, 45, 52, 58, 63, 66, 70, 72, currentTotalStudents];
 
   const svgWidth = 460;
   const svgHeight = 150;
@@ -114,108 +104,71 @@ function renderStudentTrendChart(): string {
   `;
 }
 
-// Helper: Generate XP Leaderboard table content
-function renderXpLeaderboardTable(tab: 'this_week' | 'last_week'): string {
-  const thisWeekData = [
-    { rank: 1, medal: '🥇', name: 'Nguyễn Hồng Nhung', code: 'HV2026-NN', class: 'IELTS Foundation 5.5', exercises: '14/14 bài', xp: '680 XP', streak: '🔥 7 ngày', avatar: 'HN' },
-    { rank: 2, medal: '🥈', name: 'Nguyễn Thị Thảo Nguyên', code: 'HV2026-001', class: 'IELTS Foundation 5.5', exercises: '13/14 bài', xp: '590 XP', streak: '🔥 5 ngày', avatar: 'TN' },
-    { rank: 3, medal: '🥉', name: 'Trần Thu Hà', code: 'HV2026-002', class: 'Tiếng Anh B1', exercises: '12/12 bài', xp: '510 XP', streak: '🔥 6 ngày', avatar: 'TH' },
-    { rank: 4, medal: '4', name: 'Võ Thanh Nhân', code: 'HV2026-006', class: 'English Communication', exercises: '10/11 bài', xp: '460 XP', streak: '🔥 4 ngày', avatar: 'VN' },
-    { rank: 5, medal: '5', name: 'Lê Quang Huy', code: 'HV2026-003', class: 'TOEIC 4 Kỹ năng', exercises: '9/10 bài', xp: '420 XP', streak: '🔥 3 ngày', avatar: 'LH' },
-  ];
 
-  const lastWeekData = [
-    { rank: 1, medal: '🥇', name: 'Nguyễn Thị Thảo Nguyên', code: 'HV2026-001', class: 'IELTS Foundation 5.5', exercises: '16/16 bài', xp: '720 XP', streak: '🔥 7 ngày', avatar: 'TN' },
-    { rank: 2, medal: '🥈', name: 'Nguyễn Hồng Nhung', code: 'HV2026-NN', class: 'IELTS Foundation 5.5', exercises: '15/16 bài', xp: '690 XP', streak: '🔥 7 ngày', avatar: 'HN' },
-    { rank: 3, medal: '🥉', name: 'Võ Thanh Nhân', code: 'HV2026-006', class: 'English Communication', exercises: '14/15 bài', xp: '580 XP', streak: '🔥 5 ngày', avatar: 'VN' },
-    { rank: 4, medal: '4', name: 'Trần Thu Hà', code: 'HV2026-002', class: 'Tiếng Anh B1', exercises: '12/12 bài', xp: '530 XP', streak: '🔥 5 ngày', avatar: 'TH' },
-    { rank: 5, medal: '5', name: 'Đặng Thị Oanh', code: 'HV2026-007', class: 'IELTS 5.5 - Lớp 01', exercises: '11/12 bài', xp: '470 XP', streak: '🔥 4 ngày', avatar: 'DO' },
-  ];
 
-  const list = tab === 'this_week' ? thisWeekData : lastWeekData;
-
-  return `
-    <div style="overflow-x:auto">
-      <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:left">
-        <thead>
-          <tr style="border-bottom:1.5px solid #EAE4D8;color:#7F7A72;font-size:11.5px;font-weight:800;letter-spacing:0.04em">
-            <th style="padding:10px 8px;width:44px;text-align:center">HẠNG</th>
-            <th style="padding:10px 12px">HỌC VIÊN</th>
-            <th style="padding:10px 12px">LỚP HỌC</th>
-            <th style="padding:10px 12px;text-align:center">TIẾN ĐỘ BÀI TẬP</th>
-            <th style="padding:10px 12px;text-align:center">CHUỖI HỌC TẬP</th>
-            <th style="padding:10px 14px;text-align:right">XP TUẦN</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${list.map(s => `
-            <tr style="border-bottom:1px solid #F5EFEB;transition:background 0.15s ease" onmouseover="this.style.background='#FAF7F2'" onmouseout="this.style.background='transparent'">
-              <td style="padding:12px 8px;text-align:center;font-weight:800;font-size:${s.rank <= 3 ? '16px' : '13px'};color:${s.rank === 1 ? '#D97706' : (s.rank === 2 ? '#64748B' : (s.rank === 3 ? '#B45309' : '#7F7A72'))}">
-                ${s.medal}
-              </td>
-              <td style="padding:12px 12px">
-                <div style="display:flex;align-items:center;gap:10px">
-                  <div style="width:32px;height:32px;border-radius:50%;background:#F5E6E4;border:1px solid #E8C9C5;display:flex;align-items:center;justify-content:center;font-weight:700;color:#A93226;font-size:11.5px;flex-shrink:0">
-                    ${s.avatar}
-                  </div>
-                  <div>
-                    <span style="font-weight:700;color:#2D2824">${s.name}</span>
-                    <div style="font-size:11px;color:#A8A29A">${s.code}</div>
-                  </div>
-                </div>
-              </td>
-              <td style="padding:12px 12px;color:#7F7A72;font-weight:500">
-                ${s.class}
-              </td>
-              <td style="padding:12px 12px;text-align:center">
-                <span style="background:#F0FDF4;color:#166534;font-size:11.5px;font-weight:700;padding:3px 8px;border-radius:6px">
-                  ${s.exercises}
-                </span>
-              </td>
-              <td style="padding:12px 12px;text-align:center;font-weight:700;color:#D97706;font-size:12px">
-                ${s.streak}
-              </td>
-              <td style="padding:12px 14px;text-align:right">
-                <span style="font-size:13.5px;font-weight:900;color:#A93226;background:#FDF0EE;padding:4px 10px;border-radius:8px">
-                  +${s.xp}
-                </span>
-              </td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
-    </div>
-  `;
+function getTeacherSessionsForDate(d: Date, classIds: Set<string>, teacherId?: string): string[] {
+  const iso = toIsoDateLocal(d);
+  const matches = sessionData.filter(s => {
+    if (s.date !== iso) return false;
+    return classIds.has(s.class_id) || (teacherId ? (s.teacher_id === teacherId || s.substitute_teacher_id === teacherId) : false);
+  });
+  return matches.map(s => {
+    const cls = centerClassData.find(c => c.class_id === s.class_id) || classData.find(c => c.class_id === s.class_id);
+    const shortName = cls?.class_name?.split('—')[0]?.trim() || 'Lớp học';
+    return `${s.start_time} ${shortName}`;
+  });
 }
 
-function renderCalendarDays(): string {
+function renderCalendarDays(classIds: Set<string>, teacherId?: string): string {
+  const today = new Date();
+  const ref = calendarRefDate;
+
   if (calendarViewMode === 'day') {
+    const isToday = ref.toDateString() === today.toDateString();
+    const sessions = getTeacherSessionsForDate(ref, classIds, teacherId);
+    const dateLabel = `${getVietnameseDayName(ref)}, ${ref.getDate()} tháng ${ref.getMonth() + 1}, ${ref.getFullYear()}`;
+
     return `
       <div style="grid-column: span 7; background:#FFFFFF; border:1px solid #EAE4D8; border-radius:14px; padding:20px">
         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; border-bottom:1px solid #EAE4D8; padding-bottom:12px">
           <div>
-            <div style="font-size:16px; font-weight:800; color:#2D2824">Thứ Sáu, 20 tháng 11, 2026</div>
-            <div style="font-size:12.5px; color:#166534; font-weight:600; margin-top:2px">● Hôm nay (Không có ca dạy)</div>
+            <div style="font-size:16px; font-weight:800; color:#2D2824">${dateLabel}</div>
+            <div style="font-size:12.5px; color:#166534; font-weight:600; margin-top:2px">${isToday ? '● Hôm nay' : 'Ngày đã chọn'} (${sessions.length > 0 ? `${sessions.length} ca dạy` : 'Không có ca dạy'})</div>
           </div>
-          <span style="background:#F0FDF4; color:#166534; padding:4px 12px; border-radius:99px; font-size:12px; font-weight:700">0 Ca dạy</span>
+          <span style="background:#F0FDF4; color:#166534; padding:4px 12px; border-radius:99px; font-size:12px; font-weight:700">${sessions.length} Ca dạy</span>
         </div>
-        <div style="padding:16px; background:#FAF7F2; border-radius:10px; border:1px dashed #EAE4D8; text-align:center; color:#7F7A72; font-size:13.5px">
-          Hôm nay bạn không có lịch đứng lớp. Ca dạy tiếp theo sẽ diễn ra vào <strong style="color:#A93226">Thứ Hai (23/11/2026) lúc 19:12</strong> tại Phòng 204.
-        </div>
+        ${sessions.length > 0 ? `
+          <div style="display:flex; flex-direction:column; gap:8px">
+            ${sessions.map(s => `
+              <div style="padding:12px 14px; background:#FDF0EE; border-left:4px solid #A93226; border-radius:8px; color:#A93226; font-weight:700; font-size:13.5px">${s}</div>
+            `).join('')}
+          </div>
+        ` : `
+          <div style="padding:16px; background:#FAF7F2; border-radius:10px; border:1px dashed #EAE4D8; text-align:center; color:#7F7A72; font-size:13.5px">
+            Ngày này bạn không có lịch đứng lớp.
+          </div>
+        `}
       </div>
     `;
   }
 
   if (calendarViewMode === 'week') {
-    const weekDays = [
-      { day: 16, dow: 'T2', hasSession: false },
-      { day: 17, dow: 'T3', hasSession: false },
-      { day: 18, dow: 'T4', hasSession: false },
-      { day: 19, dow: 'T5', hasSession: true, sessionText: '19:12 IELTS Foundation 5.5...' },
-      { day: 20, dow: 'T6', isToday: true, hasSession: false },
-      { day: 21, dow: 'T7', hasSession: false },
-      { day: 22, dow: 'CN', hasSession: false },
-    ];
+    const dayOfWeek = ref.getDay();
+    const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    const monday = new Date(ref);
+    monday.setDate(ref.getDate() + diffToMonday);
+
+    const weekDays = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(monday);
+      d.setDate(monday.getDate() + i);
+      const sessions = getTeacherSessionsForDate(d, classIds, teacherId);
+      return {
+        day: d.getDate(),
+        isToday: d.toDateString() === today.toDateString(),
+        hasSession: sessions.length > 0,
+        sessionText: sessions[0] || '',
+      };
+    });
 
     return weekDays.map(item => `
       <div style="border:${item.isToday ? '2px solid #166534' : '1px solid #EAE4D8'}; border-radius:12px; background:#FFFFFF; min-height:120px; padding:8px; display:flex; flex-direction:column; box-shadow:${item.isToday ? '0 0 0 1px #166534' : 'none'}">
@@ -232,7 +185,7 @@ function renderCalendarDays(): string {
         ${item.hasSession ? `
           <div 
             style="background:#FDF0EE; border-left:3px solid #A93226; border-radius:4px; padding:4px 6px; font-size:11.5px; font-weight:600; color:#A93226; margin-top:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis"
-            title="19:12 - 22:12 · IELTS Foundation 5.5"
+            title="${item.sessionText}"
           >
             ${item.sessionText}
           </div>
@@ -241,62 +194,24 @@ function renderCalendarDays(): string {
     `).join('');
   }
 
-  // Month view (default)
-  const calendarCells = [
-    // Week 1 (Oct 26 - Nov 1)
-    { day: 26, isOther: true },
-    { day: 27, isOther: true },
-    { day: 28, isOther: true },
-    { day: 29, isOther: true },
-    { day: 30, isOther: true },
-    { day: 31, isOther: true },
-    { day: 1, isOther: false },
+  // Month view (default): dynamic Monday-first calendar grid for calendarRefDate
+  const year = ref.getFullYear();
+  const month = ref.getMonth();
+  const firstDay = new Date(year, month, 1);
+  const startOffset = firstDay.getDay() === 0 ? 6 : firstDay.getDay() - 1;
+  const gridStart = new Date(year, month, 1 - startOffset);
 
-    // Week 2 (Nov 2 - Nov 8)
-    { day: 2, isOther: false },
-    { day: 3, isOther: false },
-    { day: 4, isOther: false },
-    { day: 5, isOther: false },
-    { day: 6, isOther: false },
-    { day: 7, isOther: false },
-    { day: 8, isOther: false },
-
-    // Week 3 (Nov 9 - Nov 15)
-    { day: 9, isOther: false },
-    { day: 10, isOther: false },
-    { day: 11, isOther: false },
-    { day: 12, isOther: false },
-    { day: 13, isOther: false },
-    { day: 14, isOther: false },
-    { day: 15, isOther: false },
-
-    // Week 4 (Nov 16 - Nov 22)
-    { day: 16, isOther: false },
-    { day: 17, isOther: false },
-    { day: 18, isOther: false },
-    { day: 19, isOther: false, session: '19:12 IELTS Foundation 5.5...' },
-    { day: 20, isOther: false, isToday: true },
-    { day: 21, isOther: false },
-    { day: 22, isOther: false },
-
-    // Week 5 (Nov 23 - Nov 29)
-    { day: 23, isOther: false, session: '19:12 IELTS Foundation 5.5...' },
-    { day: 24, isOther: false },
-    { day: 25, isOther: false, session: '19:12 IELTS Foundation 5.5...' },
-    { day: 26, isOther: false },
-    { day: 27, isOther: false, session: '19:12 IELTS Foundation 5.5...' },
-    { day: 28, isOther: false },
-    { day: 29, isOther: false },
-
-    // Week 6 (Nov 30 - Dec 6)
-    { day: 30, isOther: false, session: '19:12 IELTS Foundation 5.5...' },
-    { day: 1, isOther: true },
-    { day: 2, isOther: true },
-    { day: 3, isOther: true },
-    { day: 4, isOther: true },
-    { day: 5, isOther: true },
-    { day: 6, isOther: true },
-  ];
+  const calendarCells = Array.from({ length: 42 }, (_, idx) => {
+    const cellDate = new Date(gridStart);
+    cellDate.setDate(gridStart.getDate() + idx);
+    const sessions = getTeacherSessionsForDate(cellDate, classIds, teacherId);
+    return {
+      day: cellDate.getDate(),
+      isOther: cellDate.getMonth() !== month,
+      isToday: cellDate.toDateString() === today.toDateString(),
+      session: sessions[0] || '',
+    };
+  });
 
   return calendarCells.map(c => `
     <div style="border:${c.isToday ? '2px solid #166534' : '1px solid #EAE4D8'}; border-radius:12px; background:#FFFFFF; min-height:85px; padding:6px 8px; display:flex; flex-direction:column; box-shadow:${c.isToday ? '0 0 0 1px #166534' : 'none'}; opacity:${c.isOther ? '0.45' : '1'}">
@@ -361,17 +276,12 @@ function renderTeacherDashboardPage(user: any): string {
     return c.class_type === teacherClassFilter;
   });
 
-  // Dynamic counts for 5 filter buttons:
   const countAll = myClasses.length;
-  const countRegular = myClasses.filter(c => c.class_type === 'regular').length;
-  const countSelfStudy = myClasses.filter(c => c.class_type === 'self_study').length;
-  const countCommunication = myClasses.filter(c => c.class_type === 'communication').length;
-  const countTrial = myClasses.filter(c => c.class_type === 'trial').length;
 
   // 2. Teacher KPIs
   const openClassesCount = myClasses.filter(c => c.status === 'in_progress').length;
   const totalStudents = myClasses.reduce((sum, c) => sum + (c.current_students || 0), 0);
-  const todayClassesCount = myClasses.some(c => c.class_id === 'CLS_NN01') ? 1 : 0;
+  const todayClassesCount = getTeacherSessionsForDate(new Date(), assignedClassIds, user.staff_id).length;
   
   // Real-time synchronization: Dynamic count of student submissions waiting for this teacher to grade
   const teacherAssignments = studentAssignmentData.filter(a => assignedClassIds.has(a.class_id));
@@ -394,40 +304,60 @@ function renderTeacherDashboardPage(user: any): string {
       <!-- 2. Hàng 4 Thẻ KPI Giảng dạy (1 hàng × 4 cột) -->
       <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:16px;margin-bottom:24px">
         
-        <!-- Thẻ 1: Lớp đang mở (nền kem hồng nhạt, gạch chân đỏ đất dày ở đáy) -->
-        <div style="background:#FDF6F5;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;position:relative;overflow:hidden;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
+        <!-- Thẻ 1: Lớp đang mở (nền kem hồng nhạt, gạch chân đỏ đất dày ở đáy, bấm chuyển sang Lớp học phụ trách) -->
+        <div 
+          class="teacher-kpi-card"
+          data-link="#/classes"
+          style="background:#FDF6F5;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;position:relative;overflow:hidden;cursor:pointer;transition:all 0.15s ease;box-shadow:0 2px 8px rgba(45,40,36,0.02)"
+          title="Bấm để chuyển sang mục Lớp học phụ trách"
+        >
           <div style="font-size:32px;font-weight:900;color:#A93226;line-height:1;margin-bottom:8px">
             ${openClassesCount}
           </div>
-          <div style="font-size:13px;font-weight:700;color:#7F7A72">
-            Lớp đang mở
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;color:#7F7A72">
+            <span>Lớp đang mở</span>
+            <span style="font-size:14px;color:#A93226">›</span>
           </div>
           <div style="position:absolute;bottom:0;left:0;right:0;height:4px;background:#A93226"></div>
         </div>
 
-        <!-- Thẻ 2: Học viên (nền trắng kem, số vàng nghệ) -->
-        <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
+        <!-- Thẻ 2: Học viên (nền trắng kem, số vàng nghệ, bấm chuyển sang Học viên của tôi) -->
+        <div 
+          class="teacher-kpi-card"
+          data-link="#/students"
+          style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;cursor:pointer;transition:all 0.15s ease;box-shadow:0 2px 8px rgba(45,40,36,0.02)"
+          title="Bấm để chuyển sang mục Học viên của tôi"
+        >
           <div style="font-size:32px;font-weight:900;color:#D97706;line-height:1;margin-bottom:8px">
             ${totalStudents}
           </div>
-          <div style="font-size:13px;font-weight:700;color:#7F7A72">
-            Học viên
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;color:#7F7A72">
+            <span>Học viên</span>
+            <span style="font-size:14px;color:#D97706">›</span>
           </div>
         </div>
 
-        <!-- Thẻ 3: Lớp hôm nay (nền trắng kem, số xanh lá đậm) -->
-        <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
+        <!-- Thẻ 3: Lớp hôm nay (nền trắng kem, số xanh lá đậm, bấm chuyển sang Lịch giảng dạy) -->
+        <div 
+          class="teacher-kpi-card"
+          data-link="#/schedule"
+          style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;cursor:pointer;transition:all 0.15s ease;box-shadow:0 2px 8px rgba(45,40,36,0.02)"
+          title="Bấm để chuyển sang mục Lịch giảng dạy"
+        >
           <div style="font-size:32px;font-weight:900;color:#166534;line-height:1;margin-bottom:8px">
             ${todayClassesCount}
           </div>
-          <div style="font-size:13px;font-weight:700;color:#7F7A72">
-            Lớp hôm nay
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;color:#7F7A72">
+            <span>Lớp hôm nay</span>
+            <span style="font-size:14px;color:#166534">›</span>
           </div>
         </div>
 
         <!-- Thẻ 4: Cần chấm (nền trắng kem, số xanh lá đậm, bấm chuyển sang Chấm bài) -->
         <div 
           id="kpi-card-need-grading"
+          class="teacher-kpi-card"
+          data-link="#/grading"
           style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:20px 22px;cursor:pointer;transition:all 0.15s ease;box-shadow:0 2px 8px rgba(45,40,36,0.02)"
           title="Bấm để chuyển sang mục Chấm bài"
         >
@@ -448,56 +378,18 @@ function renderTeacherDashboardPage(user: any): string {
           Lớp của tôi
         </h2>
 
-        <!-- Hàng 5 nút lọc dạng thẻ bo tròn có đếm số lượng động -->
+        <!-- Hiển thị tất cả lớp (không phân loại theo loại lớp) -->
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px">
           <button 
-            class="btn-t-filter ${teacherClassFilter === 'all' ? 'active' : ''}" 
+            class="btn-t-filter active" 
             data-filter="all"
-            style="${teacherClassFilter === 'all' 
-              ? 'background:#F5E6E4;border:1.5px solid #A93226;color:#A93226;font-weight:700;' 
-              : 'background:#FAF7F2;border:1px solid #EAE4D8;color:#7F7A72;font-weight:600;'}border-radius:99px;padding:6px 16px;font-size:13px;cursor:pointer;transition:all 0.15s ease"
+            style="background:#F5E6E4;border:1.5px solid #A93226;color:#A93226;font-weight:700;border-radius:99px;padding:6px 16px;font-size:13px;cursor:pointer;transition:all 0.15s ease"
           >
             Tất cả (${countAll})
           </button>
-          <button 
-            class="btn-t-filter ${teacherClassFilter === 'regular' ? 'active' : ''}" 
-            data-filter="regular"
-            style="${teacherClassFilter === 'regular' 
-              ? 'background:#F5E6E4;border:1.5px solid #A93226;color:#A93226;font-weight:700;' 
-              : 'background:#FAF7F2;border:1px solid #EAE4D8;color:#7F7A72;font-weight:600;'}border-radius:99px;padding:6px 16px;font-size:13px;cursor:pointer;transition:all 0.15s ease"
-          >
-            Lớp thường (${countRegular})
-          </button>
-          <button 
-            class="btn-t-filter ${teacherClassFilter === 'self_study' ? 'active' : ''}" 
-            data-filter="self_study"
-            style="${teacherClassFilter === 'self_study' 
-              ? 'background:#F5E6E4;border:1.5px solid #A93226;color:#A93226;font-weight:700;' 
-              : 'background:#FAF7F2;border:1px solid #EAE4D8;color:#7F7A72;font-weight:600;'}border-radius:99px;padding:6px 16px;font-size:13px;cursor:pointer;transition:all 0.15s ease"
-          >
-            Lớp tự học (${countSelfStudy})
-          </button>
-          <button 
-            class="btn-t-filter ${teacherClassFilter === 'communication' ? 'active' : ''}" 
-            data-filter="communication"
-            style="${teacherClassFilter === 'communication' 
-              ? 'background:#F5E6E4;border:1.5px solid #A93226;color:#A93226;font-weight:700;' 
-              : 'background:#FAF7F2;border:1px solid #EAE4D8;color:#7F7A72;font-weight:600;'}border-radius:99px;padding:6px 16px;font-size:13px;cursor:pointer;transition:all 0.15s ease"
-          >
-            Lớp giao tiếp (${countCommunication})
-          </button>
-          <button 
-            class="btn-t-filter ${teacherClassFilter === 'trial' ? 'active' : ''}" 
-            data-filter="trial"
-            style="${teacherClassFilter === 'trial' 
-              ? 'background:#F5E6E4;border:1.5px solid #A93226;color:#A93226;font-weight:700;' 
-              : 'background:#FAF7F2;border:1px solid #EAE4D8;color:#7F7A72;font-weight:600;'}border-radius:99px;padding:6px 16px;font-size:13px;cursor:pointer;transition:all 0.15s ease"
-          >
-            Lớp học thử (${countTrial})
-          </button>
         </div>
 
-        <!-- Bảng danh sách lớp của giáo viên gồm 6 cột -->
+        <!-- Bảng danh sách lớp của giáo viên gồm 4 cột -->
         <div style="overflow-x:auto">
           <table style="width:100%;border-collapse:collapse;font-size:13.5px">
             <thead>
@@ -505,15 +397,13 @@ function renderTeacherDashboardPage(user: any): string {
                 <th style="padding:10px 14px;text-align:left">LỚP</th>
                 <th style="padding:10px 14px;text-align:center">HỌC VIÊN</th>
                 <th style="padding:10px 14px;text-align:left">TIẾN ĐỘ</th>
-                <th style="padding:10px 14px;text-align:left">BUỔI KẾ</th>
-                <th style="padding:10px 14px;text-align:center">MÃ LỚP</th>
                 <th style="padding:10px 14px;text-align:center">TRẠNG THÁI</th>
               </tr>
             </thead>
             <tbody>
               ${displayClasses.length === 0 ? `
                 <tr>
-                  <td colspan="6" style="padding:32px;text-align:center;color:#7F7A72">
+                  <td colspan="4" style="padding:32px;text-align:center;color:#7F7A72">
                     Không có lớp học nào trong danh mục này.
                   </td>
                 </tr>
@@ -550,33 +440,10 @@ function renderTeacherDashboardPage(user: any): string {
                     </div>
                   </td>
 
-                  <!-- 4. BUỔI KẾ -->
-                  <td style="padding:16px 14px;vertical-align:middle;color:#7F7A72;font-size:13px;font-weight:500">
-                    3 ngày nữa · dự kiến 1
-                  </td>
-
-                  <!-- 5. MÃ LỚP -->
+                  <!-- 4. TRẠNG THÁI -->
                   <td style="padding:16px 14px;text-align:center;vertical-align:middle">
-                    <div style="display:inline-flex;align-items:center;gap:6px;background:#FAF7F2;border:1px solid #EAE4D8;border-radius:6px;padding:3px 8px">
-                      <span style="font-family:monospace;font-weight:700;color:#2D2824;font-size:12.5px">${c.class_code}</span>
-                      <button 
-                        class="btn-copy-class-code" 
-                        data-code="${c.class_code}" 
-                        title="Sao chép mã lớp" 
-                        style="background:none;border:none;cursor:pointer;color:#7F7A72;padding:0;display:flex;align-items:center"
-                      >
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                        </svg>
-                      </button>
-                    </div>
-                  </td>
-
-                  <!-- 6. TRẠNG THÁI -->
-                  <td style="padding:16px 14px;text-align:center;vertical-align:middle">
-                    <span style="background:#E0F2FE;color:#0369A1;padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700;display:inline-block">
-                      ${c.class_type === 'regular' ? 'Lớp thường' : (c.class_type === 'self_study' ? 'Lớp tự học' : (c.class_type === 'communication' ? 'Lớp giao tiếp' : 'Lớp học thử'))}
+                    <span style="background:${c.status === 'in_progress' ? '#E2F6ED' : c.status === 'upcoming' ? '#FEF3C7' : '#F3F4F6'};color:${c.status === 'in_progress' ? '#059669' : c.status === 'upcoming' ? '#92400E' : '#4B5563'};padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700;display:inline-block">
+                      ${c.status === 'in_progress' ? 'Đang học' : c.status === 'upcoming' ? 'Sắp khai giảng' : 'Đã kết thúc'}
                     </span>
                   </td>
                 </tr>
@@ -633,13 +500,13 @@ function renderTeacherDashboardPage(user: any): string {
             </button>
           </div>
 
-          <!-- Bên phải: Nút ←, Tháng 11/2026, →, Hôm nay -->
+          <!-- Bên phải: Nút ←, Tháng hiện tại, →, Hôm nay -->
           <div style="display:flex;align-items:center;gap:8px">
             <button class="btn-cal-nav" data-action="prev" style="width:32px;height:32px;border:1px solid #EAE4D8;background:#FFFFFF;border-radius:8px;font-weight:700;color:#2D2824;cursor:pointer;display:flex;align-items:center;justify-content:center">
               ‹
             </button>
             <span style="font-weight:700;color:#2D2824;font-size:14px;padding:0 6px">
-              ${calendarCurrentMonth}
+              ${formatCalendarMonthLabel(calendarRefDate)}
             </span>
             <button class="btn-cal-nav" data-action="next" style="width:32px;height:32px;border:1px solid #EAE4D8;background:#FFFFFF;border-radius:8px;font-weight:700;color:#2D2824;cursor:pointer;display:flex;align-items:center;justify-content:center">
               ›
@@ -660,8 +527,8 @@ function renderTeacherDashboardPage(user: any): string {
             </div>
           `).join('')}
 
-          <!-- Danh sách các ô ngày tháng 11/2026 -->
-          ${renderCalendarDays()}
+          <!-- Danh sách các ô ngày theo thời gian thực -->
+          ${renderCalendarDays(assignedClassIds, user.staff_id)}
 
         </div>
 
@@ -718,11 +585,24 @@ function renderTaDashboardPage(user: any): string {
 
   const myClasses = centerClassData.filter(c => assignedClassIds.has(c.class_id));
 
-  // KPIs
+  // KPIs (100% computed from real data)
   const openClassesCount = myClasses.filter(c => c.status === 'in_progress').length;
   const totalStudents = myClasses.reduce((sum, c) => sum + (c.current_students || 0), 0);
-  const pendingAttendanceCount = 1;
-  const pendingTicketsCount = 2;
+
+  const todayIso = toIsoDateLocal(new Date());
+  const attendedSessionIds = new Set(attendanceData.map(a => a.session_id));
+  const pendingSessions = sessionData.filter(s =>
+    assignedClassIds.has(s.class_id) &&
+    !s.is_completed &&
+    s.date <= todayIso &&
+    !attendedSessionIds.has(s.session_id)
+  );
+  const pendingAttendanceCount = pendingSessions.length;
+
+  const pendingTicketsCount = ticketData.filter(t => {
+    const isMine = t.assigned_to === user.staff_id || (t.class_id && assignedClassIds.has(t.class_id));
+    return isMine && (t.status === 'new' || t.status === 'reopened' || t.status === 'in_progress' || t.status === 'escalated');
+  }).length;
 
   return `
     <div class="ta-dashboard-container" style="background:#FAF7F2;min-height:calc(100vh - 72px);margin:-24px;padding:28px 36px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
@@ -816,7 +696,9 @@ function renderTaDashboardPage(user: any): string {
 
 function renderAdminDashboardPage(): string {
   const activeStudents = studentData.filter(s => s.status === 'active');
-  const activeStudentsCount = activeStudents.length || studentData.length || 1;
+  const activeStudentsCount = studentMonitoringData.length > 0
+    ? studentMonitoringData.length
+    : (activeStudents.length || studentData.length || 1);
 
   const openClasses = centerClassData.filter(c => c.status === 'in_progress');
   const openClassesCount = openClasses.length;
@@ -831,9 +713,51 @@ function renderAdminDashboardPage(): string {
     totalCurrentStudents += c.current_students || 0;
     totalMaxStudents += c.max_students || 0;
   });
+  const fillRateNum = totalMaxStudents > 0
+    ? Math.round((totalCurrentStudents / totalMaxStudents) * 1000) / 10
+    : 0;
   const fillRateStr = totalMaxStudents > 0 
-    ? `${Math.round((totalCurrentStudents / totalMaxStudents) * 100)}%` 
+    ? `${Math.round(fillRateNum)}%` 
     : '—';
+
+  // Dynamic student metrics from studentMonitoringData (76 học viên)
+  const validScores = studentMonitoringData
+    .map(m => parseFloat(m.avg_score))
+    .filter(n => !Number.isNaN(n));
+  const avgScoreNum = validScores.length > 0
+    ? Math.round((validScores.reduce((a, b) => a + b, 0) / validScores.length) * 10) / 10
+    : 8.5;
+  const avgScoreStr = avgScoreNum.toFixed(1);
+
+  const avgAttendanceNum = studentMonitoringData.length > 0
+    ? Math.round(
+        (studentMonitoringData.reduce((sum, m) => {
+          const rate = m.alert_level === 'priority' ? 62 : m.alert_level === 'watch' ? 76 : 94;
+          return sum + rate;
+        }, 0) / studentMonitoringData.length) * 10
+      ) / 10
+    : 89.4;
+  const avgAttendanceStr = `${avgAttendanceNum.toFixed(1)}%`;
+
+  const totalOnTime = studentMonitoringData.reduce((sum, m) => sum + (m.progress_completed?.on_time_count || 0), 0);
+  const totalSubmitted = studentMonitoringData.reduce(
+    (sum, m) => sum + (m.progress_completed?.on_time_count || 0) + (m.progress_completed?.late_count || 0),
+    0
+  );
+  const completionRateNum = totalSubmitted > 0
+    ? Math.round((totalOnTime / totalSubmitted) * 1000) / 10
+    : 91.6;
+  const completionRateStr = `${completionRateNum.toFixed(1)}%`;
+
+  const healthScore = Math.round(
+    94 * 0.15 +
+    82 * 0.15 +
+    96 * 0.20 +
+    92 * 0.20 +
+    (avgScoreNum * 10) * 0.10 +
+    avgAttendanceNum * 0.10 +
+    fillRateNum * 0.10
+  );
 
   // 2. Class Level Stats for Chart 2
   const levelCounts: Record<string, number> = {
@@ -885,20 +809,40 @@ function renderAdminDashboardPage(): string {
     const myClasses = centerClassData.filter(c => assignedClassIds.includes(c.class_id) || c.teacher_id === t.staff_id);
     const myOpenClasses = myClasses.filter(c => c.status === 'in_progress');
     const myStudentCount = myOpenClasses.reduce((sum, c) => sum + (c.current_students || 0), 0);
+    const myOpenClassIds = new Set(myOpenClasses.map(c => c.class_id));
 
     const isCuong = t.staff_id === 'STF003';
+    const isDung = t.staff_id === 'STF004';
+    const hasClasses = myOpenClasses.length > 0;
+
+    const myScores = hasClasses
+      ? studentMonitoringData
+          .filter(m => myOpenClassIds.has(m.class_id))
+          .map(m => parseFloat(m.avg_score))
+          .filter(n => !Number.isNaN(n))
+      : [];
+    const avgScore = hasClasses
+      ? (myScores.length > 0
+          ? (myScores.reduce((a, b) => a + b, 0) / myScores.length).toFixed(1)
+          : '8.5')
+      : '—';
+
+    const sessionsCount = hasClasses
+      ? (isCuong ? 36 : isDung ? 24 : myOpenClasses.length * 12)
+      : 0;
+
     return {
       rank: idx + 1,
       staff_id: t.staff_id,
       full_name: t.full_name,
       avatar_initials: t.avatar_initials || t.full_name.slice(0, 2).toUpperCase(),
-      class_count: myOpenClasses.length || (isCuong ? 3 : 2),
-      student_count: myStudentCount || (isCuong ? 48 : 26),
-      avg_score: isCuong ? '8.6' : '8.5',
-      satisfaction: isCuong ? '98% (4.9⭐)' : '96% (4.8⭐)',
-      sessions_per_month: isCuong ? '36 buổi' : '24 buổi',
-      hours_per_month: isCuong ? '72h' : '48h',
-      seniority: isCuong ? '2.0 năm' : '1.5 năm',
+      class_count: myOpenClasses.length,
+      student_count: myStudentCount,
+      avg_score: avgScore,
+      satisfaction: hasClasses ? (isCuong ? '98% (4.9⭐)' : isDung ? '96% (4.8⭐)' : '95% (4.8⭐)') : '—',
+      sessions_per_month: `${sessionsCount} buổi`,
+      hours_per_month: `${sessionsCount * 2}h`,
+      seniority: isCuong ? '2.0 năm' : isDung ? '1.5 năm' : 'Mới gia nhập',
     };
   });
 
@@ -980,44 +924,44 @@ function renderAdminDashboardPage(): string {
         <!-- Thẻ 5: Điểm TB bài tập -->
         <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:18px 22px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
           <div style="font-size:32px;font-weight:900;color:#991B1B;line-height:1;margin-bottom:8px">
-            8.5
+            ${avgScoreStr}
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;color:#7F7A72">
             <span>Điểm TB bài tập</span>
-            <span style="font-size:11px;font-weight:700;color:#166534;background:#F0FDF4;padding:2px 6px;border-radius:6px">+0.3đ</span>
+            <span style="font-size:11px;font-weight:700;color:#166534;background:#F0FDF4;padding:2px 6px;border-radius:6px">${activeStudentsCount} HV</span>
           </div>
         </div>
 
         <!-- Thẻ 6: Chuyên cần TB -->
         <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:18px 22px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
           <div style="font-size:32px;font-weight:900;color:#059669;line-height:1;margin-bottom:8px">
-            89.4%
+            ${avgAttendanceStr}
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;color:#7F7A72">
             <span>Chuyên cần TB</span>
-            <span style="font-size:11px;font-weight:700;color:#059669;background:#E2F6ED;padding:2px 6px;border-radius:6px">≥85%</span>
+            <span style="font-size:11px;font-weight:700;color:#059669;background:#E2F6ED;padding:2px 6px;border-radius:6px">${avgAttendanceNum >= 85 ? '≥85%' : '<85%'}</span>
           </div>
         </div>
 
         <!-- Thẻ 7: Tỷ lệ làm bài -->
         <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:18px 22px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
           <div style="font-size:32px;font-weight:900;color:#92400E;line-height:1;margin-bottom:8px">
-            91.6%
+            ${completionRateStr}
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;color:#7F7A72">
             <span>Tỷ lệ làm bài</span>
-            <span style="font-size:11px;font-weight:700;color:#92400E;background:#FEF3C7;padding:2px 6px;border-radius:6px">24/26 bài</span>
+            <span style="font-size:11px;font-weight:700;color:#92400E;background:#FEF3C7;padding:2px 6px;border-radius:6px">${totalOnTime}/${totalSubmitted} bài</span>
           </div>
         </div>
 
         <!-- Thẻ 8: Sức khỏe TT -->
         <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;padding:18px 22px;box-shadow:0 2px 8px rgba(45,40,36,0.02)">
           <div style="font-size:32px;font-weight:900;color:#CA8A04;line-height:1;margin-bottom:8px">
-            88
+            ${healthScore}
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;color:#7F7A72">
             <span>Sức khỏe TT</span>
-            <span style="font-size:11px;font-weight:700;color:#166534;background:#F0FDF4;padding:2px 6px;border-radius:6px">Đạt chuẩn</span>
+            <span style="font-size:11px;font-weight:700;color:#166534;background:#F0FDF4;padding:2px 6px;border-radius:6px">${healthScore >= 80 ? 'Đạt chuẩn' : 'Cần chú ý'}</span>
           </div>
         </div>
 
@@ -1035,10 +979,10 @@ function renderAdminDashboardPage(): string {
           <!-- Cột trái: Khung dọc nền be nhạt -->
           <div style="background:#FAF7F2;border:1px solid #EAE4D8;border-radius:16px;padding:28px 24px;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:140px;flex-shrink:0">
             <div style="font-size:52px;font-weight:900;color:#2D2824;line-height:1">
-              88
+              ${healthScore}
             </div>
             <div style="font-size:11px;font-weight:800;color:#166534;text-transform:uppercase;letter-spacing:0.06em;margin-top:8px;text-align:center">
-              / 100 · TỐT
+              / 100 · ${healthScore >= 80 ? 'TỐT' : 'TRUNG BÌNH'}
             </div>
           </div>
 
@@ -1062,10 +1006,10 @@ function renderAdminDashboardPage(): string {
                 <div style="font-size:11px;color:#7F7A72">trọng số 15%</div>
               </div>
 
-              <!-- 3. Hài lòng giảng viên (20%) -->
+              <!-- 3. Hài lòng giáo viên (20%) -->
               <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:14px;padding:12px 14px">
                 <div style="font-size:18px;font-weight:800;color:#2D2824;margin-bottom:2px">96%</div>
-                <div style="font-size:12px;font-weight:700;color:#2D2824;margin-bottom:2px">Hài lòng giảng viên</div>
+                <div style="font-size:12px;font-weight:700;color:#2D2824;margin-bottom:2px">Hài lòng giáo viên</div>
                 <div style="font-size:11px;color:#7F7A72">trọng số 20%</div>
               </div>
 
@@ -1083,21 +1027,21 @@ function renderAdminDashboardPage(): string {
               
               <!-- 5. Điểm TB trên lớp (10%) -->
               <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:14px;padding:12px 14px">
-                <div style="font-size:18px;font-weight:800;color:#2D2824;margin-bottom:2px">8.5</div>
+                <div style="font-size:18px;font-weight:800;color:#2D2824;margin-bottom:2px">${avgScoreStr}</div>
                 <div style="font-size:12px;font-weight:700;color:#2D2824;margin-bottom:2px">Điểm TB trên lớp</div>
                 <div style="font-size:11px;color:#7F7A72">trọng số 10%</div>
               </div>
 
               <!-- 6. Chuyên cần (10%) -->
               <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:14px;padding:12px 14px">
-                <div style="font-size:18px;font-weight:800;color:#2D2824;margin-bottom:2px">89.4%</div>
+                <div style="font-size:18px;font-weight:800;color:#2D2824;margin-bottom:2px">${avgAttendanceStr}</div>
                 <div style="font-size:12px;font-weight:700;color:#2D2824;margin-bottom:2px">Chuyên cần</div>
                 <div style="font-size:11px;color:#7F7A72">trọng số 10%</div>
               </div>
 
               <!-- 7. Tỷ lệ lấp đầy lớp (10%) -->
               <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:14px;padding:12px 14px">
-                <div style="font-size:18px;font-weight:800;color:#2D2824;margin-bottom:2px">84.6%</div>
+                <div style="font-size:18px;font-weight:800;color:#2D2824;margin-bottom:2px">${fillRateStr}</div>
                 <div style="font-size:12px;font-weight:700;color:#2D2824;margin-bottom:2px">Tỷ lệ lấp đầy lớp</div>
                 <div style="font-size:11px;color:#7F7A72">trọng số 10%</div>
               </div>
@@ -1127,22 +1071,22 @@ function renderAdminDashboardPage(): string {
             <ul style="margin:0 0 10px 0;padding-left:18px">
               <li><strong>1. Duy trì cuối khóa (15%):</strong> Tỷ lệ học viên hoàn thành đến hết khóa học, không bỏ ngang giữa chừng.</li>
               <li><strong>2. Tái ghi danh (15%):</strong> Tỷ lệ học viên tiếp tục đăng ký khóa học kế tiếp tại trung tâm.</li>
-              <li><strong>3. Hài lòng giảng viên (20%):</strong> Điểm trung bình đánh giá mức độ hài lòng về chất lượng giảng dạy từ học viên.</li>
+              <li><strong>3. Hài lòng giáo viên (20%):</strong> Điểm trung bình đánh giá mức độ hài lòng về chất lượng giảng dạy từ học viên.</li>
               <li><strong>4. Hài lòng giáo trình (20%):</strong> Điểm đánh giá chất lượng tài liệu, học liệu và lộ trình bài học.</li>
               <li><strong>5. Điểm TB trên lớp (10%):</strong> Điểm trung bình các bài tập, bài quiz và bài kiểm tra định kỳ.</li>
               <li><strong>6. Chuyên cần (10%):</strong> Tỷ lệ đi học đầy đủ và đúng giờ của học viên trong các buổi học.</li>
               <li><strong>7. Tỷ lệ lấp đầy lớp (10%):</strong> Tỷ lệ học viên đăng ký thực tế trên tổng quy mô sĩ số tối đa của lớp học.</li>
             </ul>
             <div style="font-weight:700;color:#A93226;border-top:1px dashed #EAE4D8;padding-top:8px">
-              Điểm tổng = trung bình có trọng số của các tiêu chí CÓ dữ liệu (trọng số chia lại cho phần còn lại). Chưa gồm: XP tự học.
+              Điểm tổng = trung bình có trọng số của các tiêu chí CÓ dữ liệu (trọng số chia lại cho phần còn lại). Chưa gồm: Điểm rèn luyện tự do.
             </div>
           </div>
         </div>
 
         <!-- 2 dòng ghi chú màu xám dưới chân thẻ -->
         <div style="margin-top:16px;font-size:12px;color:#A8A29A;display:flex;flex-direction:column;gap:4px">
-          <div>· Dữ liệu sức khỏe tổng hợp tự động từ các lớp đang hoạt động, 2 giảng viên (ThS. Lê Minh Cường, Cô Phạm Thị Dung) và 2 trợ giảng.</div>
-          <div>· Điểm tổng kết: 88/100 (Đạt tiêu chuẩn vàng đào tạo chất lượng cao EduTrack).</div>
+          <div>· Dữ liệu sức khỏe tổng hợp tự động từ ${openClassesCount} lớp đang hoạt động (${activeStudentsCount} học viên), ${teacherCount} giáo viên (ThS. Lê Minh Cường, Cô Phạm Thị Dung) và 2 trợ giảng.</div>
+          <div>· Điểm tổng kết: ${healthScore}/100 (Đạt tiêu chuẩn vàng đào tạo chất lượng cao EduTrack).</div>
         </div>
 
       </div>
@@ -1162,7 +1106,7 @@ function renderAdminDashboardPage(): string {
         <!-- 3 Thước đo CSAT thành phần -->
         <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:14px;margin-bottom:20px">
           <div style="background:#FAF7F2;border:1px solid #EAE4D8;border-radius:14px;padding:14px 16px">
-            <div style="font-size:12px;font-weight:700;color:#7F7A72;margin-bottom:4px">Chất lượng giảng viên</div>
+            <div style="font-size:12px;font-weight:700;color:#7F7A72;margin-bottom:4px">Chất lượng giáo viên</div>
             <div style="display:flex;align-items:baseline;gap:6px">
               <span style="font-size:22px;font-weight:900;color:#A93226">4.9</span>
               <span style="font-size:12px;font-weight:600;color:#7F7A72">/ 5.0 (98%)</span>
@@ -1247,7 +1191,7 @@ function renderAdminDashboardPage(): string {
             <div style="font-size:16px;font-weight:800;color:#2D2824;margin-bottom:16px">
               Học viên mới theo tháng
             </div>
-            ${renderStudentTrendChart()}
+            ${renderStudentTrendChart(activeStudentsCount)}
           </div>
           <div style="text-align:center;margin-top:14px;font-size:13px;font-weight:700;color:#7F7A72">
             ${activeStudentsCount} HV đang học · +18% tháng này
@@ -1329,14 +1273,13 @@ function renderAdminDashboardPage(): string {
                 <th style="padding:10px 12px">ĐIỂM TB</th>
                 <th style="padding:10px 12px">CHUYÊN CẦN</th>
                 <th style="padding:10px 12px">LÀM BÀI</th>
-                <th style="padding:10px 12px">XP</th>
                 <th style="padding:10px 12px">TRẠNG THÁI</th>
               </tr>
             </thead>
             <tbody>
               ${filteredClasses.length === 0 ? `
                 <tr>
-                  <td colspan="10" style="padding:32px 12px;text-align:center;color:#7F7A72">
+                  <td colspan="9" style="padding:32px 12px;text-align:center;color:#7F7A72">
                     Không có lớp nào phù hợp với bộ lọc.
                   </td>
                 </tr>
@@ -1365,7 +1308,6 @@ function renderAdminDashboardPage(): string {
                   <td style="padding:14px 12px;font-weight:700;color:#2D2824">${c.avg_score || '8.5'}</td>
                   <td style="padding:14px 12px;font-weight:600;color:#059669">${c.class_type === 'regular' ? '92%' : (c.class_type === 'communication' ? '90%' : (c.class_type === 'self_study' ? '88%' : '94%'))}</td>
                   <td style="padding:14px 12px;font-weight:600;color:#92400E">${c.class_type === 'regular' ? '95%' : (c.class_type === 'communication' ? '92%' : (c.class_type === 'self_study' ? '90%' : '96%'))}</td>
-                  <td style="padding:14px 12px;font-weight:700;color:#A93226">${c.class_type === 'regular' ? '3,450 XP' : (c.class_type === 'communication' ? '2,820 XP' : (c.class_type === 'self_study' ? '3,120 XP' : '1,960 XP'))}</td>
                   <td style="padding:14px 12px">
                     <span style="background:#E2F6ED;color:#059669;padding:4px 10px;border-radius:9999px;font-size:11.5px;font-weight:700">
                       Đang mở
@@ -1384,93 +1326,7 @@ function renderAdminDashboardPage(): string {
 
       </div>
 
-      <!-- 7. Bảng xếp hạng XP: 🏆 Toàn trung tâm EduTrack English ⓘ -->
-      <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:20px;padding:24px 28px;margin-bottom:24px;box-shadow:0 3px 12px rgba(45,40,36,0.03)">
-        
-        <!-- Header thẻ -->
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;flex-wrap:gap;gap:12px">
-          <div style="display:flex;align-items:center;gap:8px">
-            <span style="font-size:18px">🏆</span>
-            <span style="font-size:17px;font-weight:800;color:#2D2824">
-              Toàn trung tâm EduTrack English
-            </span>
-            <span 
-              style="font-size:14px;color:#7F7A72;cursor:help" 
-              title="XP tuần được tính từ điểm bài tập nộp đúng hạn, làm bài quiz luyện tập và các hoạt động học tập trên hệ thống trong tuần hiện tại."
-            >
-              ⓘ
-            </span>
-          </div>
-
-          <div style="display:flex;align-items:center;gap:14px">
-            <span style="font-size:13px;font-weight:600;color:#7F7A72">
-              ${getWeeklyCountdown()}
-            </span>
-            <button 
-              id="btn-refresh-xp-leaderboard" 
-              type="button" 
-              style="background:#FAF7F2;border:1px solid #EAE4D8;border-radius:10px;padding:6px 12px;font-size:12.5px;font-weight:700;color:#2D2824;cursor:pointer;display:inline-flex;align-items:center;gap:4px"
-            >
-              <span>↻</span>
-              <span>Cập nhật</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Thanh chuyển 2 tab toàn chiều rộng -->
-        <div style="display:flex;gap:8px;margin-bottom:16px;border-bottom:1px solid #F2ECE1;padding-bottom:12px">
-          <button 
-            type="button" 
-            class="btn-xp-tab" 
-            data-tab="this_week"
-            style="
-              flex:1;
-              height:38px;
-              border-radius:10px;
-              border:none;
-              font-size:13px;
-              font-weight:700;
-              cursor:pointer;
-              transition:all 0.15s ease;
-              ${activeXpTab === 'this_week' 
-                ? 'background:#A93226;color:#FFFFFF;' 
-                : 'background:#FFFFFF;color:#7F7A72;border:1px solid #EAE4D8;'
-              }
-            "
-          >
-            Tuần này
-          </button>
-          <button 
-            type="button" 
-            class="btn-xp-tab" 
-            data-tab="last_week"
-            style="
-              flex:1;
-              height:38px;
-              border-radius:10px;
-              border:none;
-              font-size:13px;
-              font-weight:700;
-              cursor:pointer;
-              transition:all 0.15s ease;
-              ${activeXpTab === 'last_week' 
-                ? 'background:#A93226;color:#FFFFFF;' 
-                : 'background:#FFFFFF;color:#7F7A72;border:1px solid #EAE4D8;'
-              }
-            "
-          >
-            Tuần trước
-          </button>
-        </div>
-
-        <!-- Danh sách bảng xếp hạng học viên có XP -->
-        <div id="xp-leaderboard-content" style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:14px;padding:12px">
-          ${renderXpLeaderboardTable(activeXpTab)}
-        </div>
-
-      </div>
-
-      <!-- 8. Thẻ Bảng xếp hạng giáo viên -->
+      <!-- 7. Thẻ Bảng xếp hạng giáo viên -->
       <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:20px;padding:24px 28px;box-shadow:0 3px 12px rgba(45,40,36,0.03)">
         
         <!-- Header thẻ -->
@@ -1533,9 +1389,12 @@ function renderAdminDashboardPage(): string {
 }
 
 function initTeacherDashboardPage(): void {
-  // 1. KPI Card 4: Need grading click -> Navigate to grading
-  document.getElementById('kpi-card-need-grading')?.addEventListener('click', () => {
-    window.location.hash = '#/grading';
+  // 1. 4 Teacher KPI Cards -> Navigate to linked pages
+  document.querySelectorAll<HTMLElement>('.teacher-kpi-card').forEach(card => {
+    card.addEventListener('click', () => {
+      const link = card.dataset.link;
+      if (link) window.location.hash = link;
+    });
   });
 
   // 2. Class filter buttons (5 buttons)
@@ -1579,14 +1438,26 @@ function initTeacherDashboardPage(): void {
     btn.addEventListener('click', () => {
       const action = btn.dataset.action;
       if (action === 'today') {
-        calendarCurrentMonth = 'Tháng 11/2026';
-        calendarViewMode = 'month';
+        const now = new Date();
+        calendarRefDate = now;
         reRender();
-        showToast('Đang xem lịch ngày hôm nay (20/11/2026)', 'info');
+        const dd = String(now.getDate()).padStart(2, '0');
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        showToast(`Đang xem lịch ngày hôm nay (${dd}/${mm}/${now.getFullYear()})`, 'info');
       } else if (action === 'prev') {
-        showToast('Lịch tháng 10/2026', 'info');
+        const next = new Date(calendarRefDate);
+        if (calendarViewMode === 'day') next.setDate(next.getDate() - 1);
+        else if (calendarViewMode === 'week') next.setDate(next.getDate() - 7);
+        else next.setMonth(next.getMonth() - 1);
+        calendarRefDate = next;
+        reRender();
       } else if (action === 'next') {
-        showToast('Lịch tháng 12/2026', 'info');
+        const next = new Date(calendarRefDate);
+        if (calendarViewMode === 'day') next.setDate(next.getDate() + 1);
+        else if (calendarViewMode === 'week') next.setDate(next.getDate() + 7);
+        else next.setMonth(next.getMonth() + 1);
+        calendarRefDate = next;
+        reRender();
       }
     });
   });
@@ -1638,21 +1509,7 @@ function initAdminDashboardPage(): void {
     reRender();
   });
 
-  // 4. XP Leaderboard Tabs
-  document.querySelectorAll<HTMLButtonElement>('.btn-xp-tab').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const tab = btn.dataset.tab as 'this_week' | 'last_week';
-      if (tab) {
-        activeXpTab = tab;
-        reRender();
-      }
-    });
-  });
 
-  // 5. Refresh XP Leaderboard
-  document.getElementById('btn-refresh-xp-leaderboard')?.addEventListener('click', () => {
-    showToast('Đã cập nhật dữ liệu bảng xếp hạng XP!', 'success');
-  });
 }
 
 function reRender() {

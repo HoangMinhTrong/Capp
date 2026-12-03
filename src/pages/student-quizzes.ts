@@ -8,6 +8,9 @@ import { getState } from '../state.ts';
 import { studentData, quizData, quizAttemptData, classData } from '../data.ts';
 import { icons, formatDate, showToast } from '../utils.ts';
 import type { QuizAttempt } from '../types.ts';
+import { renderStudentPracticeSection, initStudentPracticeEvents } from './student-practice.ts';
+
+let activePracticeMainTab: 'personalized' | 'class_quiz' = 'personalized';
 
 export function renderStudentQuizzesPage(): string {
   const state = getState();
@@ -24,23 +27,38 @@ export function renderStudentQuizzesPage(): string {
     : '—';
 
   return `
-    <div class="student-quizzes-page" style="background:#F8F6FF;min-height:calc(100vh - 72px);margin:-24px;padding:28px 36px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+    <div class="student-quizzes-page" style="background:#F8F6FF;min-height:calc(100vh - 72px);padding:24px 28px;box-sizing:border-box;width:100%;max-width:100%;overflow-x:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
       <!-- 1. Header Trang đồng nhất Gamified Pastel Purple -->
-      <div style="margin-bottom:24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px">
+      <div style="margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px">
         <div>
           <h1 style="font-size:28px;font-weight:800;color:#2D2824;margin:0 0 6px 0;letter-spacing:-0.02em">
-            Luyện tập &amp; Quiz
+            Luyện tập &amp; Năng lực cá nhân
           </h1>
           <div style="font-size:14px;color:#736B7C;font-weight:500">
-            Đấu trường Quiz &amp; Ôn tập phản xạ tương tác trực tuyến · Học viên: <strong style="color:#2D2824">${student.full_name}</strong> (${student.student_code})
+            Tự luyện cá nhân hóa 4 kỹ năng &amp; Đấu trường Quiz · Học viên: <strong style="color:#2D2824">${student.full_name}</strong> (${student.student_code})
           </div>
         </div>
-        <div>
-          <a href="#/student-dashboard" class="btn btn-secondary btn-sm" style="border-radius:9999px;font-size:12.5px;font-weight:700;padding:7px 18px;border:1.5px solid #E8E2F8;background:#ffffff;color:#6C47D9;box-shadow:0 2px 6px rgba(108,71,217,0.06);transition:all 0.15s">
-            ← Về Tổng quan
-          </a>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <button
+            type="button"
+            class="btn-practice-main-tab"
+            data-main-tab="personalized"
+            style="border-radius:9999px;font-size:13px;font-weight:700;padding:8px 18px;cursor:pointer;border:1.5px solid ${activePracticeMainTab === 'personalized' ? '#6C47D9' : '#E8E2F8'};background:${activePracticeMainTab === 'personalized' ? '#6C47D9' : '#FFFFFF'};color:${activePracticeMainTab === 'personalized' ? '#FFFFFF' : '#6C47D9'}"
+          >
+            ✨ Luyện tập cá nhân hóa
+          </button>
+          <button
+            type="button"
+            class="btn-practice-main-tab"
+            data-main-tab="class_quiz"
+            style="border-radius:9999px;font-size:13px;font-weight:700;padding:8px 18px;cursor:pointer;border:1.5px solid ${activePracticeMainTab === 'class_quiz' ? '#6C47D9' : '#E8E2F8'};background:${activePracticeMainTab === 'class_quiz' ? '#6C47D9' : '#FFFFFF'};color:${activePracticeMainTab === 'class_quiz' ? '#FFFFFF' : '#6C47D9'}"
+          >
+            ⚡ Quiz trên lớp (${quizData.length})
+          </button>
         </div>
       </div>
+
+      ${activePracticeMainTab === 'personalized' ? renderStudentPracticeSection() : `
 
       <!-- 2. Hàng 4 Thẻ KPI Gamified Purple (1 hàng × 4 cột) -->
       <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:16px;margin-bottom:24px">
@@ -133,11 +151,26 @@ export function renderStudentQuizzesPage(): string {
 
       <!-- Quiz Player Modal Container -->
       <div id="quiz-modal-container"></div>
+      `}
     </div>
   `;
 }
 
 export function initStudentQuizzesPage(): void {
+  document.querySelectorAll<HTMLButtonElement>('.btn-practice-main-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.mainTab as 'personalized' | 'class_quiz';
+      if (tab) {
+        activePracticeMainTab = tab;
+        refreshQuizzesPage();
+      }
+    });
+  });
+
+  if (activePracticeMainTab === 'personalized') {
+    initStudentPracticeEvents();
+  }
+
   document.querySelectorAll<HTMLElement>('.btn-start-quiz').forEach(btn => {
     btn.addEventListener('click', () => {
       const qId = btn.dataset.quizId;

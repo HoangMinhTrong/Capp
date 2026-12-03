@@ -13,7 +13,14 @@ type ViewMode = 'month' | 'week' | 'day';
 
 // State for Center Schedule
 let currentViewMode: ViewMode = 'month';
-let currentDate = new Date(2026, 10, 20); // Default Nov 20, 2026 (matching system date)
+let currentDate = new Date(); // Ngày hiện tại thực tế của hệ thống
+
+function formatLocalIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 let selectedTeacherIds: Set<string> = new Set(); // Empty means "All teachers"
 let activeModalSessionId: string | null = null;
 let keyListenerBound = false;
@@ -207,11 +214,11 @@ function renderMonthGrid(filteredSessions: Session[], today: Date): string {
   for (let i = startOffset - 1; i >= 0; i--) {
     const prevDateNum = prevMonthLastDay - i;
     const prevDate = new Date(year, month - 1, prevDateNum);
-    const dateIso = prevDate.toISOString().split('T')[0];
+    const dateIso = formatLocalIsoDate(prevDate);
     const daySessions = filteredSessions.filter(s => s.date === dateIso);
 
     daysHtml += `
-      <div class="calendar-day-cell other-month" style="background:#FAF8F5;border:1px solid #EAE4D8;padding:8px;min-height:115px;opacity:0.55;display:flex;flex-direction:column">
+      <div class="calendar-day-cell other-month" style="background:#FAF8F5;border:1px solid #EAE4D8;padding:8px;min-height:115px;min-width:0;overflow:hidden;box-sizing:border-box;opacity:0.55;display:flex;flex-direction:column">
         <div style="font-size:12.5px;font-weight:600;color:#A8A29A;margin-bottom:6px">
           ${prevDateNum}
         </div>
@@ -225,12 +232,12 @@ function renderMonthGrid(filteredSessions: Session[], today: Date): string {
   // 2. Current month days
   for (let d = 1; d <= totalDays; d++) {
     const cellDate = new Date(year, month, d);
-    const dateIso = cellDate.toISOString().split('T')[0];
+    const dateIso = formatLocalIsoDate(cellDate);
     const isToday = isSameDay(cellDate, today);
     const daySessions = filteredSessions.filter(s => s.date === dateIso);
 
     daysHtml += `
-      <div class="calendar-day-cell current-month" style="background:#FFFFFF;border:1px solid #EAE4D8;padding:8px;min-height:115px;display:flex;flex-direction:column;transition:background 0.15s ease">
+      <div class="calendar-day-cell current-month" style="background:#FFFFFF;border:1px solid #EAE4D8;padding:8px;min-height:115px;min-width:0;overflow:hidden;box-sizing:border-box;display:flex;flex-direction:column;transition:background 0.15s ease">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
           ${isToday ? `
             <span style="
@@ -273,11 +280,11 @@ function renderMonthGrid(filteredSessions: Session[], today: Date): string {
   const remainingCells = totalRendered <= 35 ? 35 - totalRendered : 42 - totalRendered;
   for (let n = 1; n <= remainingCells; n++) {
     const nextDate = new Date(year, month + 1, n);
-    const dateIso = nextDate.toISOString().split('T')[0];
+    const dateIso = formatLocalIsoDate(nextDate);
     const daySessions = filteredSessions.filter(s => s.date === dateIso);
 
     daysHtml += `
-      <div class="calendar-day-cell other-month" style="background:#FAF8F5;border:1px solid #EAE4D8;padding:8px;min-height:115px;opacity:0.55;display:flex;flex-direction:column">
+      <div class="calendar-day-cell other-month" style="background:#FAF8F5;border:1px solid #EAE4D8;padding:8px;min-height:115px;min-width:0;overflow:hidden;box-sizing:border-box;opacity:0.55;display:flex;flex-direction:column">
         <div style="font-size:12.5px;font-weight:600;color:#A8A29A;margin-bottom:6px">
           ${n}
         </div>
@@ -289,18 +296,18 @@ function renderMonthGrid(filteredSessions: Session[], today: Date): string {
   }
 
   return `
-    <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,0.02)">
+    <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;overflow:hidden;width:100%;max-width:100%;box-sizing:border-box;box-shadow:0 2px 10px rgba(0,0,0,0.02)">
       <!-- 7 Column Headers (T2 to CN) -->
-      <div style="display:grid;grid-template-columns:repeat(7, 1fr);background:#FDFBF7;border-bottom:1px solid #EAE4D8">
+      <div style="display:grid;grid-template-columns:repeat(7, minmax(0, 1fr));background:#FDFBF7;border-bottom:1px solid #EAE4D8">
         ${['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(wd => `
-          <div style="padding:12px;text-align:center;font-size:13px;font-weight:800;color:#7F7A72;letter-spacing:0.02em">
+          <div style="padding:10px 4px;text-align:center;font-size:12.5px;font-weight:800;color:#7F7A72;letter-spacing:0.02em;min-width:0">
             ${wd}
           </div>
         `).join('')}
       </div>
 
       <!-- Month Days Grid -->
-      <div style="display:grid;grid-template-columns:repeat(7, 1fr);gap:1px;background:#EAE4D8">
+      <div style="display:grid;grid-template-columns:repeat(7, minmax(0, 1fr));gap:1px;background:#EAE4D8">
         ${daysHtml}
       </div>
     </div>
@@ -313,17 +320,17 @@ function renderWeekGrid(filteredSessions: Session[], today: Date): string {
   const weekdayNames = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật'];
 
   return `
-    <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,0.02)">
-      <div style="display:grid;grid-template-columns:repeat(7, 1fr);gap:1px;background:#EAE4D8">
+    <div style="background:#FFFFFF;border:1px solid #EAE4D8;border-radius:18px;overflow:hidden;width:100%;max-width:100%;box-sizing:border-box;box-shadow:0 2px 10px rgba(0,0,0,0.02)">
+      <div style="display:grid;grid-template-columns:repeat(7, minmax(0, 1fr));gap:1px;background:#EAE4D8">
         ${weekdayNames.map((wdName, idx) => {
           const colDate = new Date(monday);
           colDate.setDate(monday.getDate() + idx);
-          const dateIso = colDate.toISOString().split('T')[0];
+          const dateIso = formatLocalIsoDate(colDate);
           const isToday = isSameDay(colDate, today);
           const daySessions = filteredSessions.filter(s => s.date === dateIso);
 
           return `
-            <div style="background:#FFFFFF;display:flex;flex-direction:column;min-height:480px">
+            <div style="background:#FFFFFF;display:flex;flex-direction:column;min-height:480px;min-width:0;overflow:hidden">
               <!-- Column Header -->
               <div style="
                 padding:14px 10px;
@@ -406,7 +413,7 @@ function renderWeekGrid(filteredSessions: Session[], today: Date): string {
 
 // Render Day View
 function renderDayGrid(filteredSessions: Session[], today: Date): string {
-  const dateIso = currentDate.toISOString().split('T')[0];
+  const dateIso = formatLocalIsoDate(currentDate);
   const daySessions = filteredSessions.filter(s => s.date === dateIso);
   const isToday = isSameDay(currentDate, today);
 
@@ -536,13 +543,17 @@ function renderSessionPills(sessions: Session[]): string {
           display:flex;
           flex-direction:column;
           gap:1px;
+          min-width:0;
+          max-width:100%;
+          overflow:hidden;
+          box-sizing:border-box;
         "
         onmouseover="this.style.transform='scale(1.02)';this.style.filter='brightness(1.08)'"
         onmouseout="this.style.transform='scale(1)';this.style.filter='brightness(1)'"
         title="${s.start_time} ${className} - GV: ${s.teacher_name || theme.name}${isSub ? ` (Dạy thay: ${s.substitute_teacher_name})` : ''}"
       >
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${s.start_time} ${className}</span>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0">${s.start_time} ${className}</span>
           <span style="background:rgba(255,255,255,0.25);font-size:9.5px;font-weight:700;padding:1px 4px;border-radius:3px;flex-shrink:0;letter-spacing:0.02em">
             ${shortLabel}
           </span>
@@ -670,7 +681,7 @@ export function renderSchedulePage(): string {
   const isTA = user?.role === 'teaching_assistant';
   const teachers = getActiveTeachers();
   const filteredSessions = getFilteredSessions();
-  const today = new Date(2026, 10, 20); // Nov 20, 2026
+  const today = new Date();
 
   let gridContent = '';
   if (currentViewMode === 'month') {
@@ -686,7 +697,7 @@ export function renderSchedulePage(): string {
     : null;
 
   return `
-    <div class="schedule-page-container" style="background:#FAF7F2;min-height:calc(100vh - 72px);margin:-24px;padding:28px 36px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+    <div class="schedule-page-container" style="background:#FAF7F2;min-height:calc(100vh - 72px);padding:24px 28px;box-sizing:border-box;width:100%;max-width:100%;overflow-x:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
       
       <!-- 1. Page Header -->
       <div style="margin-bottom:24px">
@@ -896,7 +907,7 @@ export function initSchedulePage(): void {
   });
 
   document.getElementById('btn-schedule-today')?.addEventListener('click', () => {
-    currentDate = new Date(2026, 10, 20); // Default Today Nov 20, 2026
+    currentDate = new Date(); // Quay về ngày hôm nay thực tế
     reRender();
   });
 
@@ -975,7 +986,7 @@ function handleScheduleKeyboard(e: KeyboardEvent) {
     navigatePeriod(1);
   } else if (e.key === 't' || e.key === 'T') {
     e.preventDefault();
-    currentDate = new Date(2026, 10, 20);
+    currentDate = new Date();
     reRender();
   } else if (e.key === 'm' || e.key === 'M') {
     e.preventDefault();

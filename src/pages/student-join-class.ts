@@ -4,9 +4,10 @@
 // ============================================
 
 import { getState } from '../state.ts';
-import { classData, enrollmentData } from '../data.ts';
-import { showToast } from '../utils.ts';
-import { API_BASE_URL } from '../api.ts';
+import { classData, centerClassData, enrollmentData, syncStudentEnrollmentsFromDb } from '../data.ts';
+import { showToast, formatDate } from '../utils.ts';
+import { API_BASE_URL, fetchStudentInvitationsApi, respondClassInvitationApi, fetchStudentDetailApi } from '../api.ts';
+import type { ClassInvitationItem } from '../types.ts';
 
 export function renderStudentJoinClassPage(): string {
 
@@ -22,6 +23,9 @@ export function renderStudentJoinClassPage(): string {
           Vào lớp
         </h1>
       </div>
+
+      <!-- 1.5. Lời mời vào lớp học từ Quản trị viên -->
+      <div id="student-invitations-container" style="width:100%;max-width:540px;margin-bottom:20px;display:none"></div>
 
       <!-- 2. Thẻ trung tâm bo góc lớn -->
       <div class="join-class-card" style="width:100%;max-width:540px;background:#FFFFFF;border:1.5px solid #E8E2F8;border-radius:24px;padding:36px 32px;box-shadow:0 8px 30px rgba(108,71,217,0.06);box-sizing:border-box">
@@ -112,6 +116,143 @@ export function initStudentJoinClassPage(): void {
   const btnSubmit = document.getElementById('btn-submit-join-class') as HTMLButtonElement;
   const successCard = document.getElementById('join-success-card');
   const successDesc = document.getElementById('join-success-desc');
+  const invitationsContainer = document.getElementById('student-invitations-container');
+
+  const state = getState();
+  const currentStudentId = state.currentStudentView || state.currentUser?.staff_id || 'SV_NN';
+
+  async function loadAndRenderInvitations() {
+    if (!invitationsContainer) return;
+    try {
+      const list: ClassInvitationItem[] = (await fetchStudentInvitationsApi(currentStudentId)) || [];
+      const pending = Array.isArray(list) ? list.filter(i => i.status === 'pending') : [];
+      if (pending.length === 0) {
+        invitationsContainer.style.display = 'none';
+        invitationsContainer.innerHTML = '';
+        return;
+      }
+
+      invitationsContainer.style.display = 'block';
+      invitationsContainer.innerHTML = `
+        <div style="background:#FFFFFF;border:1.5px solid #C4B5FD;border-radius:24px;padding:22px 24px;box-shadow:0 8px 24px rgba(108,71,217,0.08)">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span style="font-size:20px">📩</span>
+              <h2 style="margin:0;font-size:16.5px;font-weight:800;color:#2D2824">Lời mời vào lớp học</h2>
+            </div>
+            <span style="background:#6C47D9;color:#FFFFFF;font-size:11.5px;font-weight:800;padding:3px 10px;border-radius:9999px">${pending.length} lời mời mới</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:12px">
+            ${pending.map(inv => `
+              <div style="background:#F8F6FF;border:1px solid #E0D4FC;border-radius:16px;padding:14px 16px">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:6px">
+                  <div>
+                    <div style="font-size:14.5px;font-weight:800;color:#2D2824">${inv.class_name}</div>
+                    <div style="font-size:12px;color:#554F5D;margin-top:2px">${inv.course_name || 'Khóa học'} · Mã lớp: <strong style="color:#6C47D9">${inv.class_code}</strong></div>
+                  </div>
+                  <span style="font-size:11px;color:#736B7C;white-space:nowrap">${formatDate(inv.created_at)}</span>
+                </div>
+                <div style="font-size:12px;color:#6B6575;margin-bottom:12px">
+                  Mời bởi: <strong>${inv.invited_by_name}</strong>${inv.schedule ? ` · Lịch: ${inv.schedule}` : ''}
+                </div>
+                <div style="display:flex;gap:8px;justify-content:flex-end">
+                  <button type="button" class="btn-decline-invitation" data-inv-id="${inv.invitation_id}" style="height:34px;padding:0 14px;border-radius:9999px;border:1px solid #E0D4FC;background:#FFFFFF;color:#554F5D;font-size:12.5px;font-weight:700;cursor:pointer">
+                    Từ chối
+                  </button>
+                  <button type="button" class="btn-accept-invitation" data-inv-id="${inv.invitation_id}" style="height:34px;padding:0 16px;border-radius:9999px;border:none;background:#6C47D9;color:#FFFFFF;font-size:12.5px;font-weight:800;cursor:pointer;box-shadow:0 3px 10px rgba(108,71,217,0.25)">
+                    ✓ Chấp nhận tham gia
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+
+      invitationsContainer.querySelectorAll<HTMLButtonElement>('.btn-accept-invitation').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const invId = btn.dataset.invId || '';
+          btn.disabled = true;
+          btn.textContent = 'Đang tham gia...';
+          try {
+            const res = await respondClassInvitationApi(invId, { student_id: currentStudentId, action: 'accept' });
+            if (res?.class_id) {
+              // Mỗi học viên chỉ tham gia 1 lớp 1 khóa -> chuyển các lớp active cũ sang transferred
+              enrollmentData.forEach(e => {
+                if (e.student_id === currentStudentId && e.status === 'active' && e.class_id !== res.class_id) {
+                  e.status = 'transferred';
+                }
+              });
+              if (!enrollmentData.some(e => e.student_id === currentStudentId && e.class_id === res.class_id && e.status === 'active')) {
+                enrollmentData.unshift({
+                  enrollment_id: `ENR_${Date.now()}`,
+                  student_id: currentStudentId,
+                  class_id: res.class_id,
+                  start_date: new Date().toISOString().slice(0, 10),
+                  end_date: '2027-02-28',
+                  status: 'active',
+                });
+              }
+              const localCls = classData.find(c => c.class_id === res.class_id) || centerClassData.find(c => c.class_id === res.class_id);
+              if (localCls) localCls.current_students = (localCls.current_students || 0) + 1;
+              if (!classData.some(c => c.class_id === res.class_id)) {
+                const centerMatch = centerClassData.find(c => c.class_id === res.class_id);
+                classData.unshift({
+                  class_id: res.class_id,
+                  class_code: centerMatch?.class_code || res.class_code || res.class_id,
+                  class_name: centerMatch?.class_name || res.class_name || 'Lớp học mới',
+                  course_name: centerMatch?.course_name || res.course_name || 'EduTrack English',
+                  schedule: centerMatch?.schedule || 'T2/T4/T6 - 19:00-21:00',
+                  campus: 'CS1',
+                  status: 'in_progress',
+                  start_date: centerMatch?.start_date || new Date().toISOString().slice(0, 10),
+                  end_date: '2027-03-31',
+                  total_sessions: centerMatch?.total_sessions || 24,
+                  completed_sessions: centerMatch?.completed_sessions || 0,
+                  max_students: centerMatch?.max_students || 20,
+                  current_students: centerMatch?.current_students || 1,
+                  author_name: centerMatch?.teacher_name || 'GV. EduTrack',
+                });
+              }
+              try {
+                const detail = await fetchStudentDetailApi(currentStudentId);
+                syncStudentEnrollmentsFromDb(currentStudentId, detail?.enrolled_classes || detail?.classes || []);
+              } catch { /* ignore */ }
+              const goBtn = successCard?.querySelector('a[href^="#/student-class-detail"]') as HTMLAnchorElement | null;
+              if (goBtn) goBtn.href = `#/student-class-detail?classId=${encodeURIComponent(res.class_id)}`;
+            }
+            showToast(res?.message || 'Đã tham gia lớp học thành công!', 'success');
+            if (successCard && successDesc) {
+              successDesc.textContent = res?.message || 'Bạn đã chấp nhận lời mời và tham gia lớp học thành công!';
+              successCard.style.display = 'block';
+            }
+            await loadAndRenderInvitations();
+          } catch {
+            btn.disabled = false;
+            btn.textContent = '✓ Chấp nhận tham gia';
+            showToast('Không thể phản hồi lời mời lúc này.', 'error');
+          }
+        });
+      });
+
+      invitationsContainer.querySelectorAll<HTMLButtonElement>('.btn-decline-invitation').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const invId = btn.dataset.invId || '';
+          btn.disabled = true;
+          try {
+            const res = await respondClassInvitationApi(invId, { student_id: currentStudentId, action: 'decline' });
+            showToast(res?.message || 'Đã từ chối lời mời.', 'info');
+            await loadAndRenderInvitations();
+          } catch {
+            btn.disabled = false;
+            showToast('Không thể phản hồi lời mời lúc này.', 'error');
+          }
+        });
+      });
+    } catch { /* ignore if offline */ }
+  }
+
+  loadAndRenderInvitations();
 
   if (!form || !inputCode) return;
 
@@ -175,8 +316,8 @@ export function initStudentJoinClassPage(): void {
         }
 
         // Local fallback logic matching requirements
-        let matchedClass = classData.find(c => 
-          c.class_code.toUpperCase() === rawCode || 
+        let matchedClass = classData.find(c =>
+          c.class_code.toUpperCase() === rawCode ||
           c.class_id.toUpperCase() === rawCode ||
           c.class_code.replace(/-/g, '').toUpperCase() === rawCode
         );
@@ -228,14 +369,19 @@ export function initStudentJoinClassPage(): void {
         }
       }
 
-      // 2. Synchronize local classData & enrollmentData
+      // 2. Synchronize local classData & enrollmentData (1 học viên 1 lớp 1 khóa)
       if (resJson && resJson.class_id) {
         const localClass = classData.find(c => c.class_id === resJson.class_id);
         if (localClass && !resJson.already_joined) {
           localClass.current_students = (localClass.current_students || 0) + 1;
         }
-        if (!enrollmentData.some(e => e.student_id === studentId && e.class_id === resJson.class_id)) {
-          enrollmentData.push({
+        enrollmentData.forEach(e => {
+          if (e.student_id === studentId && e.status === 'active' && e.class_id !== resJson.class_id) {
+            e.status = 'transferred';
+          }
+        });
+        if (!enrollmentData.some(e => e.student_id === studentId && e.class_id === resJson.class_id && e.status === 'active')) {
+          enrollmentData.unshift({
             enrollment_id: resJson.enrollment_id || `ENR_${Date.now()}`,
             student_id: studentId,
             class_id: resJson.class_id,
@@ -244,6 +390,11 @@ export function initStudentJoinClassPage(): void {
             status: 'active'
           });
         }
+        fetchStudentDetailApi(studentId).then(detail => {
+          syncStudentEnrollmentsFromDb(studentId, detail?.enrolled_classes || detail?.classes || []);
+        }).catch(() => { });
+        const goBtn = successCard?.querySelector('a[href^="#/student-class-detail"]') as HTMLAnchorElement | null;
+        if (goBtn) goBtn.href = `#/student-class-detail?classId=${encodeURIComponent(resJson.class_id)}`;
       }
 
       // Success Display

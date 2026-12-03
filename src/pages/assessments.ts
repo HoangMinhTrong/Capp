@@ -759,7 +759,7 @@ export function initAssessmentsPage(): void {
         format,
         instructions: instructions || 'Nộp bài trước hạn chót quy định.',
         created_at: new Date().toISOString(),
-        assigned_by: user?.full_name || 'Giảng viên phụ trách',
+        assigned_by: user?.full_name || 'Giáo viên phụ trách',
       };
 
       studentAssignmentData.unshift(newAsn);

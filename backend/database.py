@@ -70,12 +70,18 @@ def init_db():
 
     # Safe migration for classes table
     cursor.execute("PRAGMA table_info(classes)")
-    cls_cols = [row[1] for row in cursor.fetchall()]
-    if "teacher_id" not in cls_cols:
-        try:
-            cursor.execute("ALTER TABLE classes ADD COLUMN teacher_id TEXT")
-        except Exception:
-            pass
+    class_columns = {row[1] for row in cursor.fetchall()}
+    for column, definition in (
+        ("teacher_id", "TEXT"),
+        ("class_type", "TEXT DEFAULT 'regular'"),
+        ("rules_preset", "TEXT DEFAULT 'default'"),
+        ("rules_content", "TEXT"),
+        ("show_rules_to_students", "INTEGER DEFAULT 1"),
+        ("avg_score", "REAL"),
+        ("days_of_week", "TEXT DEFAULT 'T2,T4,T6'"),
+    ):
+        if column not in class_columns:
+            cursor.execute(f"ALTER TABLE classes ADD COLUMN {column} {definition}")
 
     # Enrollments table
     cursor.execute("""
@@ -379,7 +385,7 @@ def init_db():
             'all',
             '[]',
             '[]',
-            '<p>Chào mừng toàn thể Giảng viên và Học viên đến với học kỳ mới tại <strong>EduTrack English</strong>! Chúc các bạn có một kỳ học thật hiệu quả và đạt kết quả xuất sắc.</p>',
+            '<p>Chào mừng toàn thể Giáo viên và Học viên đến với học kỳ mới tại <strong>EduTrack English</strong>! Chúc các bạn có một kỳ học thật hiệu quả và đạt kết quả xuất sắc.</p>',
             'STF001',
             'Ban Quản lý Trung tâm',
             'admin',
@@ -436,6 +442,7 @@ def init_db():
         submission_text TEXT,
         submission_link TEXT,
         score REAL,
+        completion_level TEXT,
         teacher_feedback TEXT,
         graded_at TEXT,
         graded_by TEXT,
@@ -445,6 +452,145 @@ def init_db():
         submission_type TEXT DEFAULT 'writing',
         word_count INTEGER,
         xp_awarded INTEGER DEFAULT 0
+    );
+    """)
+
+    # Safe migration for student_submissions.completion_level
+    cursor.execute("PRAGMA table_info(student_submissions)")
+    sub_cols = [row[1] for row in cursor.fetchall()]
+    if "completion_level" not in sub_cols:
+        cursor.execute("ALTER TABLE student_submissions ADD COLUMN completion_level TEXT")
+
+    # Personalized Self-Study Practice Tables
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS practice_lessons (
+        lesson_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        skill TEXT NOT NULL,
+        level TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        duration_minutes INTEGER DEFAULT 15,
+        target_errors TEXT,
+        description TEXT,
+        questions_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS personalized_assignments (
+        assignment_id TEXT PRIMARY KEY,
+        student_id TEXT NOT NULL,
+        lesson_id TEXT NOT NULL,
+        class_id TEXT,
+        assigned_by_id TEXT NOT NULL,
+        assigned_by_name TEXT NOT NULL,
+        assigned_by_role TEXT NOT NULL,
+        skill TEXT NOT NULL,
+        reason_note TEXT NOT NULL,
+        due_date TEXT NOT NULL,
+        status TEXT DEFAULT 'assigned',
+        created_at TEXT NOT NULL,
+        completed_at TEXT,
+        score REAL
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS practice_attempts (
+        attempt_id TEXT PRIMARY KEY,
+        student_id TEXT NOT NULL,
+        lesson_id TEXT NOT NULL,
+        assignment_id TEXT,
+        skill TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        score REAL NOT NULL,
+        max_score REAL DEFAULT 100,
+        duration_seconds INTEGER DEFAULT 300,
+        answers_json TEXT,
+        common_errors TEXT,
+        completed_at TEXT NOT NULL,
+        teacher_feedback TEXT,
+        feedback_by_id TEXT,
+        feedback_by_name TEXT,
+        feedback_by_role TEXT,
+        feedback_at TEXT
+    );
+    """)
+
+    # Safe migration for practice_attempts per-attempt feedback columns
+    cursor.execute("PRAGMA table_info(practice_attempts)")
+    pa_cols = [row[1] for row in cursor.fetchall()]
+    for col_name, col_def in [
+        ("teacher_feedback", "TEXT"),
+        ("feedback_by_id", "TEXT"),
+        ("feedback_by_name", "TEXT"),
+        ("feedback_by_role", "TEXT"),
+        ("feedback_at", "TEXT"),
+    ]:
+        if col_name not in pa_cols:
+            cursor.execute(f"ALTER TABLE practice_attempts ADD COLUMN {col_name} {col_def}")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS notifications (
+        notif_id TEXT PRIMARY KEY,
+        recipient_id TEXT NOT NULL,
+        recipient_role TEXT NOT NULL,
+        type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        subtitle TEXT,
+        detail_description TEXT,
+        action_note TEXT,
+        link TEXT,
+        related_id TEXT,
+        is_read INTEGER DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS class_invitations (
+        invitation_id TEXT PRIMARY KEY,
+        class_id TEXT NOT NULL,
+        class_code TEXT NOT NULL,
+        class_name TEXT NOT NULL,
+        course_name TEXT,
+        student_id TEXT NOT NULL,
+        invited_by_id TEXT NOT NULL,
+        invited_by_name TEXT NOT NULL,
+        status TEXT DEFAULT 'pending',
+        created_at TEXT NOT NULL,
+        responded_at TEXT
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS leave_requests (
+        leave_id TEXT PRIMARY KEY,
+        student_id TEXT NOT NULL,
+        class_id TEXT NOT NULL,
+        leave_date TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        status TEXT DEFAULT 'pending',
+        reviewed_by_id TEXT,
+        reviewed_by_name TEXT,
+        review_note TEXT,
+        created_at TEXT NOT NULL,
+        reviewed_at TEXT
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS skill_assessments (
+        assessment_id TEXT PRIMARY KEY,
+        student_id TEXT NOT NULL,
+        skill TEXT NOT NULL,
+        teacher_id TEXT NOT NULL,
+        teacher_name TEXT NOT NULL,
+        teacher_role TEXT NOT NULL,
+        comment TEXT NOT NULL,
+        confirmed_weak INTEGER DEFAULT 0,
+        created_at TEXT NOT NULL
     );
     """)
 
